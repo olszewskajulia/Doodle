@@ -131,7 +131,7 @@ namespace Doodle.Core
                 }
                 else if (player != null)
                 {
-                    cozyVfx?.SpawnFloatingText("Podejdź bliżej do Kroplika lub Bartka!", player.transform.position + Vector3.up * 1.6f, Palette.UiAccent);
+                    cozyVfx?.SpawnFloatingText("Walk closer to Droplet or Rowan!", player.transform.position + Vector3.up * 1.6f, Palette.UiAccent);
                 }
             }
         }
@@ -259,7 +259,7 @@ namespace Doodle.Core
             HarvestedTotal += amount;
             player?.RefreshBasketVisual(CarriedCrops);
             StatsChanged?.Invoke();
-            cozyVfx?.SpawnFloatingText($"+{amount} Słoneczka", worldPos + Vector3.up * 0.9f, Palette.UiAccent);
+            cozyVfx?.SpawnFloatingText($"+{amount} Sunberry", worldPos + Vector3.up * 0.9f, Palette.UiAccent);
         }
 
         public int TakeAllCarriedCrops()
@@ -278,7 +278,7 @@ namespace Doodle.Core
             StatsChanged?.Invoke();
 
             cozyVfx?.PlayHarvestBurst(chestPos + Vector3.up * 0.9f);
-            cozyVfx?.SpawnFloatingText($"+{amount} w skrzyni!", chestPos + Vector3.up * 1.45f, Palette.CropRipeGlow);
+            cozyVfx?.SpawnFloatingText($"+{amount} stored!", chestPos + Vector3.up * 1.45f, Palette.CropRipeGlow);
             cozyAudio?.PlayDeposit(chestPos);
 
             if (!MilestoneCelebrated && StoredCrops >= goalCrops)
@@ -291,7 +291,7 @@ namespace Doodle.Core
         {
             CreatureWaterCount++;
             StatsChanged?.Invoke();
-            cozyVfx?.SpawnFloatingText("Podlano!", plotPos + Vector3.up * 1.15f, Palette.UiWater);
+            cozyVfx?.SpawnFloatingText("Watered!", plotPos + Vector3.up * 1.15f, Palette.UiWater);
         }
 
         public void TriggerMilestone(Vector3 celebrationOrigin)

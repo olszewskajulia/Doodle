@@ -213,15 +213,15 @@ namespace Doodle.Characters
 
             if (HighlightedNpc != null)
             {
-                CurrentPrompt = $"[E / T / Klik] Porozmawiaj z: {HighlightedNpc.DisplayName}";
+                CurrentPrompt = $"[E / T / Click] Talk to {HighlightedNpc.DisplayName}";
             }
             else if (chestAction)
             {
-                CurrentPrompt = $"[E / Klik] Złóż {gm.CarriedCrops} plon(y) do skrzyni";
+                CurrentPrompt = $"[E / Click] Store {gm.CarriedCrops} crop(s) in chest";
             }
             else if (nearChest && gm.CarriedCrops == 0)
             {
-                CurrentPrompt = "Skrzynia na plony — zbierz dojrzałe Słoneczki, aby je tu złożyć";
+                CurrentPrompt = "Storage Chest — harvest ripe Sunberries to store them here";
             }
             else if (HighlightedPlot != null)
             {
@@ -278,7 +278,7 @@ namespace Doodle.Characters
                         else
                         {
                             GameManager.Instance.cozyVfx?.SpawnFloatingText(
-                                $"Podejdź bliżej do {clickedNpc.DisplayName}!",
+                                $"Walk closer to {clickedNpc.DisplayName}!",
                                 clickedNpc.TalkTransform.position + Vector3.up * 1.6f,
                                 Palette.UiAccent);
                         }

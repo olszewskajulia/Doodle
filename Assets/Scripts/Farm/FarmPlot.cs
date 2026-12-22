@@ -217,18 +217,18 @@ namespace Doodle.Farm
             switch (State)
             {
                 case PlotState.Empty:
-                    return "[E / Klik] Zaoraj grządkę";
+                    return "[E / Click] Till soil";
                 case PlotState.Tilled:
-                    return "[E / Klik] Zasiej Słoneczkę";
+                    return "[E / Click] Plant Sunberry seeds";
                 case PlotState.Planted:
                     return IsReserved
-                        ? "Kroplik już biegnie podlać!  ([E] podlej ręcznie)"
-                        : "[E / Klik] Podlej (lub poczekaj na Kroplika)";
+                        ? "Droplet is coming to water! ([E] water manually)"
+                        : "[E / Click] Water (or let Droplet help)";
                 case PlotState.Watered:
                     int pct = Mathf.RoundToInt(GrowthProgress * 100f);
-                    return $"Słoneczka rośnie... ({pct}%)";
+                    return $"Sunberry growing... ({pct}%)";
                 case PlotState.Mature:
-                    return "[E / Klik] Zbierz dojrzałą Słoneczkę!";
+                    return "[E / Click] Harvest ripe Sunberry!";
                 default:
                     return string.Empty;
             }

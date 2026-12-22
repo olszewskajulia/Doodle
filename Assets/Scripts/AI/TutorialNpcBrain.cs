@@ -9,14 +9,13 @@ using Doodle.Farm;
 namespace Doodle.AI
 {
     /// <summary>
-    /// Interactive Tutorial Guide NPC ("Przewodnik Bartek") powered by the embedded KRAFTON Raon LLM.
-    /// Knows all game mechanics, controls, Kroplik commands, and live farm progress so players can
-    /// walk up to him at any time and ask questions naturally in Polish.
+    /// Interactive Tutorial Guide NPC ("Guide Rowan") powered by the embedded KRAFTON Raon-1-nano LLM.
+    /// Knows all controls, farming rules, Droplet commands, and real-time player progress.
     /// </summary>
     public class TutorialNpcBrain : MonoBehaviour, ITalkableNpc
     {
         [Header("Identity")]
-        public string npcName = "Przewodnik Bartek";
+        public string npcName = "Guide Rowan";
         public float talkRange = 3.2f;
 
         [Header("Visuals")]
@@ -26,15 +25,15 @@ namespace Doodle.AI
         public GameObject highlightRing;
 
         public string DisplayName => npcName;
-        public string RoleSubtitle => "Mentor polany • Zapytaj o dowolną mechanikę gry";
+        public string RoleSubtitle => "Clearing Mentor • Ask me anything about the farm";
         public Transform TalkTransform => transform;
         public float TalkRange => talkRange;
         public bool IsThinking { get; private set; }
         public string[] QuickPrompts => new[]
         {
-            "Co mam teraz zrobić?",
-            "Jak wydawać polecenia Kroplikowi?",
-            "Jak działa uprawa i skrzynia?"
+            "What should I do next?",
+            "How do I command Droplet?",
+            "How do crops & chest work?"
         };
         public IReadOnlyList<ChatLogEntry> History => _history;
 
@@ -51,7 +50,7 @@ namespace Doodle.AI
             SetHighlighted(false);
             _history.Add(new ChatLogEntry(
                 npcName,
-                "Witaj na słonecznej polanie! Jestem Bartek — możesz mnie w każdej chwili zapytać o uprawę, sterowanie albo jak rozmawiać z Kroplikiem.",
+                "Welcome to Sunberry Clearing! I'm Rowan — walk up anytime to ask about controls, growing crops, or working with Droplet.",
                 isPlayer: false,
                 fromLlm: false));
         }
@@ -61,7 +60,6 @@ namespace Doodle.AI
             float dt = Time.deltaTime;
             motion?.TickMotion(0f, 0f, dt);
 
-            // Gently face nearby player or active conversation partner
             Transform target = _lookTarget;
             if (target == null && GameManager.Instance != null && GameManager.Instance.player != null)
             {
@@ -111,7 +109,7 @@ namespace Doodle.AI
         {
             if (string.IsNullOrWhiteSpace(playerMessage)) return string.Empty;
 
-            _history.Add(new ChatLogEntry("Ty", playerMessage.Trim(), isPlayer: true, fromLlm: false));
+            _history.Add(new ChatLogEntry("You", playerMessage.Trim(), isPlayer: true, fromLlm: false));
             IsThinking = true;
             speechBubble?.Show(npcName, "...", false, 10f);
 
@@ -124,7 +122,7 @@ namespace Doodle.AI
                 if (gm != null && gm.raonClient != null && gm.raonClient.LlmEnabled)
                 {
                     var messages = BuildPromptMessages(playerMessage);
-                    reply = await gm.raonClient.RequestTextReplyAsync(messages, maxTokensOverride: 170);
+                    reply = await gm.raonClient.RequestTextReplyAsync(messages, maxTokensOverride: 160);
                     fromLlm = !string.IsNullOrWhiteSpace(reply);
                 }
 
@@ -139,7 +137,7 @@ namespace Doodle.AI
 
                 RecordMemory(playerMessage, reply);
                 _history.Add(new ChatLogEntry(npcName, reply, isPlayer: false, fromLlm: fromLlm));
-                while (_history.Count > 24) _history.RemoveAt(0);
+                while (_history.Count > 40) _history.RemoveAt(0);
 
                 motion?.TriggerActionPop(0.8f);
                 speechBubble?.Show(npcName, ShortenForBubble(reply), fromLlm, 5.5f);
@@ -156,42 +154,40 @@ namespace Doodle.AI
         {
             var list = new List<RaonChatMessage>(MaxMemoryTurns * 2 + 5);
             var sys = new StringBuilder();
-            sys.AppendLine("Jesteś Przewodnik Bartek — serdeczny, doświadczony mentor i samouczek w grze 'Doodle: Polana Stworków'.");
-            sys.AppendLine("Odpowiadaj wyłącznie po polsku, naturalnie, pomocnie i zwięźle (2–3 krótkie zdania, bez JSON i bez markdown).");
-            sys.AppendLine("Zasady gry, które znasz na pamięć:");
-            sys.AppendLine("- Ruch: WASD lub strzałki. Interakcja z grządką/skrzynią/NPC: E, Spacja lub lewy klik.");
-            sys.AppendLine("- Rozmowa: podejdź do Kroplika lub Bartka i naciśnij E lub T (albo kliknij postać). ESC zamyka czat lub otwiera pauzę.");
-            sys.AppendLine("- Cykl grządki: Puste (trawa) -> Zaorane -> Zasiane (nasionka) -> Podlane (ciemna ziemia, rośnie automatycznie) -> Dojrzałe (złote Słoneczki do zbioru).");
-            sys.AppendLine("- Kroplik to Twój autonomiczny stworek wodny: sam podlewa suche zasiane grządki, ma energię i nastrój. W czacie możesz mu kazać np. podlać lewą stronę, podlać wszystkie, chodzić za Tobą, pokazać skrzynię albo odpocząć.");
-            sys.AppendLine("- Cel Fazy 1: zbierz 6 dojrzałych Słoneczek do koszyka i złóż je w drewnianej Skrzyni na plony po prawej stronie polany.");
+            sys.AppendLine("You are Guide Rowan, a warm, friendly mentor and tutorial NPC in the cozy 3D farming game 'Doodle: Sunberry Clearing'.");
+            sys.AppendLine("Reply in natural, clear, friendly English (2-3 concise sentences, plain text only, no markdown or JSON).");
+            sys.AppendLine("Exact game rules you know:");
+            sys.AppendLine("- Controls: WASD or Arrow keys to move. Press E, Space, or Left Click to till/plant/water/harvest plots, store crops in the chest, or talk when standing close to Droplet or Rowan. Press T to chat nearby. Press ESC to close chat or pause.");
+            sys.AppendLine("- Crop lifecycle: Empty grass -> Tilled soil (E) -> Planted seeds (E) -> Watered dark soil (Droplet waters automatically, or you can press E) -> Ripe golden Sunberries (E to harvest into your basket).");
+            sys.AppendLine("- Droplet is your autonomous water creature companion: he waters dry planted plots on his own, has energy and mood, and responds to chat commands like 'water the left side', 'water all plots', 'follow me', 'go to the chest', or 'rest'.");
+            sys.AppendLine("- Phase 1 Goal: harvest 6 ripe Sunberries and deposit them into the wooden Storage Chest on the right side of the garden bed.");
             list.Add(new RaonChatMessage("system", sys.ToString()));
 
-            // Few-shot examples to anchor warm, concise Polish tutorial guidance
-            list.Add(new RaonChatMessage("user", "[POSTĘP: skrzynia=0/6, koszyk=0, puste=8, zaorane=1, suche_zasiane=2, podlane=1, dojrzałe=0]\n[PYTANIE] Co mam teraz zrobić?"));
-            list.Add(new RaonChatMessage("assistant", "Podejdź do grządki i naciśnij E, aby zaorać i zasiać Słoneczki — Kroplik sam podleje suche zasiane pola! Gdy urosną złote owoce, zbierz je klawiszem E i zanieś do drewnianej skrzyni po prawej."));
-            list.Add(new RaonChatMessage("user", "[POSTĘP: skrzynia=2/6, koszyk=2, puste=6, zaorane=2, suche_zasiane=0, podlane=2, dojrzałe=2]\n[PYTANIE] Co mam zrobić z owocami w koszyku?"));
-            list.Add(new RaonChatMessage("assistant", "Masz już 2 Słoneczki w koszyku! Podejdź do drewnianej Skrzyni na plony po prawej stronie polany i naciśnij E, żeby je zmagazynować — brakuje Ci już tylko 4 do celu Fazy 1."));
+            list.Add(new RaonChatMessage("user", "[PROGRESS: chest=0/6, basket=0, empty=8, tilled=1, dry_planted=2, watered=1, ripe=0]\n[QUESTION] What should I do next?"));
+            list.Add(new RaonChatMessage("assistant", "Walk up to any garden plot and press E to till and plant Sunberry seeds — Droplet will happily run over and water dry planted plots for you! Once golden Sunberries ripen, harvest them with E and carry them to the wooden Storage Chest on the right."));
+            list.Add(new RaonChatMessage("user", "[PROGRESS: chest=2/6, basket=2, empty=6, tilled=2, dry_planted=0, watered=2, ripe=2]\n[QUESTION] What do I do with the crops in my basket?"));
+            list.Add(new RaonChatMessage("assistant", "You're carrying 2 Sunberries right now! Walk over to the wooden Storage Chest on the right side of the garden and press E to store them — you're only 4 away from completing Phase 1."));
 
             for (int i = 0; i < _memory.Count; i++)
             {
                 list.Add(_memory[i]);
             }
 
-            list.Add(new RaonChatMessage("user", $"{BuildProgressSnapshot()}\n[PYTANIE] {question}"));
+            list.Add(new RaonChatMessage("user", $"{BuildProgressSnapshot()}\n[QUESTION] {question}"));
             return list;
         }
 
         private string BuildProgressSnapshot()
         {
             var gm = GameManager.Instance;
-            if (gm == null || gm.farmGrid == null) return "[POSTĘP: brak danych]";
+            if (gm == null || gm.farmGrid == null) return "[PROGRESS: unknown]";
 
             int empty = gm.farmGrid.CountPlotsInState(PlotState.Empty);
             int tilled = gm.farmGrid.CountPlotsInState(PlotState.Tilled);
             int planted = gm.farmGrid.CountPlotsInState(PlotState.Planted);
             int watered = gm.farmGrid.CountPlotsInState(PlotState.Watered);
             int mature = gm.farmGrid.CountPlotsInState(PlotState.Mature);
-            return $"[POSTĘP: skrzynia={gm.StoredCrops}/{gm.goalCrops}, koszyk={gm.CarriedCrops}, puste={empty}, zaorane={tilled}, suche_zasiane={planted}, podlane={watered}, dojrzałe={mature}]";
+            return $"[PROGRESS: chest={gm.StoredCrops}/{gm.goalCrops}, basket={gm.CarriedCrops}, empty={empty}, tilled={tilled}, dry_planted={planted}, watered={watered}, ripe={mature}]";
         }
 
         private string EvaluateOfflineGuideAnswer(string q)
@@ -199,38 +195,38 @@ namespace Doodle.AI
             string low = q.ToLowerInvariant();
             var gm = GameManager.Instance;
 
-            if (low.Contains("sterow") || low.Contains("klawisz") || low.Contains("jak chodz") || low.Contains("control"))
+            if (low.Contains("control") || low.Contains("key") || low.Contains("move"))
             {
-                return "Poruszasz się WASD lub strzałkami. Klawisz E (lub klik) służy do pracy na grządce, włożenia plonów do skrzyni oraz rozmowy, gdy stoisz blisko mnie lub Kroplika. T również otwiera czat, a ESC go zamyka lub włącza pauzę.";
+                return "Use WASD or Arrow keys to move. Press E (or Left Click) to tend plots, store crops in the chest, or start a chat when standing near Droplet or me. Press T to chat nearby and ESC to close chat or pause.";
             }
 
-            if (low.Contains("kroplik") || low.Contains("stworek") || low.Contains("stwork") || low.Contains("polecen") || low.Contains("komend"))
+            if (low.Contains("droplet") || low.Contains("creature") || low.Contains("command"))
             {
-                return "Kroplik to Twój wodny pomocnik! Sam podlewa zasiane grządki, a gdy podejdziesz do niego i otworzysz czat (E lub T), możesz kazać mu np. podlać lewą stronę, podlać wszystkie grządki, chodzić za Tobą, pokazać skrzynię albo odpocząć.";
+                return "Droplet is your water companion! He automatically waters dry planted plots, and when you walk up to him and chat (E or T), you can ask him to water the left side, water all plots, follow you, visit the chest, or take a rest.";
             }
 
-            if (low.Contains("skrzyn") || low.Contains("plon") || low.Contains("upraw") || low.Contains("grządk") || low.Contains("słonecz"))
+            if (low.Contains("chest") || low.Contains("crop") || low.Contains("farm") || low.Contains("sunberr"))
             {
-                return "Każda grządka przechodzi etapy: Pusta → Zaorana (E) → Zasiana (E) → Podlana (robi to Kroplik lub Ty klawiszem E) → Dojrzała Słoneczka! Zbierz dojrzałe owoce i zanieś je do drewnianej skrzyni po prawej — cel Fazy 1 to 6 plonów.";
+                return "Each plot goes through 5 stages: Empty -> Tilled (E) -> Planted (E) -> Watered (Droplet handles this!) -> Ripe golden Sunberries! Harvest them with E and drop them in the wooden Storage Chest on the right — store 6 to complete Phase 1.";
             }
 
             if (gm != null && gm.CarriedCrops > 0)
             {
-                return $"Masz teraz {gm.CarriedCrops} Słoneczki w koszyku! Podejdź do drewnianej skrzyni po prawej stronie grządek i naciśnij E, aby je zmagazynować ({gm.StoredCrops}/{gm.goalCrops}).";
+                return $"You're carrying {gm.CarriedCrops} Sunberries in your basket! Walk over to the wooden Storage Chest on the right side of the garden and press E to store them ({gm.StoredCrops}/{gm.goalCrops}).";
             }
 
             if (gm != null && gm.farmGrid != null && gm.farmGrid.CountPlotsInState(PlotState.Mature) > 0)
             {
-                return "Na polanie dojrzały już złote Słoneczki! Podejdź do nich, zbierz je klawiszem E i zanieś do skrzyni po prawej.";
+                return "Golden Sunberries have ripened in the garden! Walk up to them, press E to harvest, and carry them to the Storage Chest on the right.";
             }
 
-            return "Podejdź do pustej lub zaoranej grządki i naciśnij E, żeby zaorać i zasiać Słoneczki. Kroplik sam je podleje, a gdy urosną, zbierz je i wrzuć do skrzyni po prawej (cel: 6 plonów)!";
+            return "Walk up to an empty or tilled plot and press E to till and plant Sunberries. Droplet will water them automatically — once they ripen, harvest and store 6 in the chest on the right!";
         }
 
         private static string ShortenForBubble(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return "...";
-            return text.Length > 110 ? text.Substring(0, 107) + "..." : text;
+            return text.Length > 115 ? text.Substring(0, 112) + "..." : text;
         }
 
         private void RecordMemory(string userMsg, string reply)

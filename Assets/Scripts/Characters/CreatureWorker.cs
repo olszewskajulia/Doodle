@@ -27,7 +27,7 @@ namespace Doodle.Characters
     public class CreatureWorker : MonoBehaviour
     {
         [Header("Identity")]
-        public string creatureName = "Kroplik";
+        public string creatureName = "Droplet";
 
         [Header("Work Tuning")]
         public float searchInterval = 0.6f;

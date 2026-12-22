@@ -28,7 +28,7 @@ namespace Doodle.AI
         public bool IsBundledAvailable { get; private set; }
         public bool IsStarting { get; private set; }
         public bool IsReady { get; private set; }
-        public string StatusMessage { get; private set; } = "Inicjalizacja...";
+        public string StatusMessage { get; private set; } = "Initializing...";
         public string EmbeddedChatUrl => $"http://127.0.0.1:{port}/v1/chat/completions";
         public string EmbeddedHealthUrl => $"http://127.0.0.1:{port}/health";
 
@@ -89,17 +89,16 @@ namespace Doodle.AI
             if (IsReady) return true;
             if (!CheckBundlePaths(out string exePath, out string modelPath))
             {
-                StatusMessage = "Brak wbudowanego modelu Raon";
+                StatusMessage = "Bundled Raon model missing";
                 ReadyStateChanged?.Invoke();
                 return false;
             }
 
-            // Reuse if already healthy on our embedded port
             if (await ProbeHealthAsync())
             {
                 IsReady = true;
                 IsStarting = false;
-                StatusMessage = "Raon Online (wbudowany)";
+                StatusMessage = "Raon Online (Embedded)";
                 ReadyStateChanged?.Invoke();
                 return true;
             }
@@ -110,7 +109,7 @@ namespace Doodle.AI
             }
 
             IsStarting = true;
-            StatusMessage = "Ładowanie modelu Raon-1-nano...";
+            StatusMessage = "Loading Raon-1-nano...";
             ReadyStateChanged?.Invoke();
 
             try
@@ -147,7 +146,7 @@ namespace Doodle.AI
                 bool ready = await WaitForHealthLoopAsync(45);
                 IsStarting = false;
                 IsReady = ready;
-                StatusMessage = ready ? "Raon Online (wbudowany)" : "Raon: przekroczono czas startu";
+                StatusMessage = ready ? "Raon Online (Embedded)" : "Raon startup timed out";
                 ReadyStateChanged?.Invoke();
                 return ready;
             }
@@ -155,7 +154,7 @@ namespace Doodle.AI
             {
                 IsStarting = false;
                 IsReady = false;
-                StatusMessage = "Błąd startu Raon: " + ex.Message;
+                StatusMessage = "Raon start error: " + ex.Message;
                 ReadyStateChanged?.Invoke();
                 return false;
             }

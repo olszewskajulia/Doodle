@@ -73,6 +73,7 @@ namespace Doodle.UI
         private Coroutine _barRoutine;
         private Coroutine _fadeRoutine;
         private Coroutine _bannerRoutine;
+        private Coroutine _scrollBottomRoutine;
         private float _displayedFill;
 
         public void Bind(GameManager gm)
@@ -223,14 +224,14 @@ namespace Doodle.UI
             if (chatHistoryText == null || target == null) return;
             var sb = new StringBuilder();
             var list = target.History;
-            int start = Mathf.Max(0, list.Count - 8);
+            int start = Mathf.Max(0, list.Count - 30);
             for (int i = start; i < list.Count; i++)
             {
                 var entry = list[i];
                 if (i > start) sb.AppendLine();
                 if (entry.isPlayer)
                 {
-                    sb.Append($"<color=#D87A4A><b>Ty:</b></color> {entry.message}");
+                    sb.Append($"<color=#D87A4A><b>You:</b></color> {entry.message}");
                 }
                 else
                 {
@@ -245,15 +246,39 @@ namespace Doodle.UI
             if (isThinking)
             {
                 if (sb.Length > 0) sb.AppendLine();
-                sb.Append($"<color=#6B5E50><i>{target.DisplayName} myśli...</i></color>");
+                sb.Append($"<color=#6B5E50><i>{target.DisplayName} is thinking...</i></color>");
             }
 
             chatHistoryText.text = sb.ToString();
+            chatHistoryText.ForceMeshUpdate(true, true);
+
             if (chatScrollRect != null)
             {
-                Canvas.ForceUpdateCanvases();
-                chatScrollRect.verticalNormalizedPosition = 0f;
+                RebuildAndScrollToBottomImmediate();
+                if (isActiveAndEnabled)
+                {
+                    if (_scrollBottomRoutine != null) StopCoroutine(_scrollBottomRoutine);
+                    _scrollBottomRoutine = StartCoroutine(ScrollToBottomNextFrameRoutine());
+                }
             }
+        }
+
+        private void RebuildAndScrollToBottomImmediate()
+        {
+            if (chatScrollRect == null || chatScrollRect.content == null) return;
+            Canvas.ForceUpdateCanvases();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(chatScrollRect.content);
+            Canvas.ForceUpdateCanvases();
+            chatScrollRect.verticalNormalizedPosition = 0f;
+        }
+
+        private IEnumerator ScrollToBottomNextFrameRoutine()
+        {
+            yield return null;
+            RebuildAndScrollToBottomImmediate();
+            yield return new WaitForEndOfFrame();
+            RebuildAndScrollToBottomImmediate();
+            _scrollBottomRoutine = null;
         }
 
         public void RefreshRaonStatus()
@@ -290,32 +315,32 @@ namespace Doodle.UI
 
             if (goalTitleText != null)
             {
-                goalTitleText.text = _gm.SandboxMode ? "TRYB WOLNY — FARMA STWORKA" : "CEL FAZY 1 — SKRZYNIA PLONÓW";
+                goalTitleText.text = _gm.SandboxMode ? "FREE PLAY — SUNBERRY CLEARING" : "PHASE 1 GOAL — STORAGE CHEST";
             }
 
             if (storedCountText != null)
             {
                 storedCountText.text = _gm.SandboxMode
-                    ? $"Zmagazynowane: {_gm.StoredCrops}"
-                    : $"{_gm.StoredCrops} / {_gm.goalCrops} Słoneczek";
+                    ? $"Stored: {_gm.StoredCrops}"
+                    : $"{_gm.StoredCrops} / {_gm.goalCrops} Sunberries";
             }
 
             if (basketCountText != null)
             {
-                basketCountText.text = $"Koszyk: {_gm.CarriedCrops}";
+                basketCountText.text = $"Basket: {_gm.CarriedCrops}";
             }
 
             if (creatureCountText != null)
             {
-                creatureCountText.text = $"Kroplik podlał: {_gm.CreatureWaterCount}";
+                creatureCountText.text = $"Droplet watered: {_gm.CreatureWaterCount}";
             }
 
             if (milestoneStatsText != null)
             {
                 milestoneStatsText.text =
-                    $"Zmagazynowane plony: {_gm.StoredCrops}\n" +
-                    $"Podlania przez Kroplika: {_gm.CreatureWaterCount}\n" +
-                    "Twoja polana działa jak żywy ekosystem!";
+                    $"Stored Sunberries: {_gm.StoredCrops}\n" +
+                    $"Watered by Droplet: {_gm.CreatureWaterCount}\n" +
+                    "Your clearing is a thriving cozy ecosystem!";
             }
 
             if (goalProgressFill != null)
@@ -382,7 +407,7 @@ namespace Doodle.UI
                     {
                         _gm.raonClient.UpdateRuntimeSettings(raonUrlInput.text, _gm.raonClient.ModelName, true);
                     }
-                    if (raonStatusText != null) raonStatusText.text = "Status: Łączenie z Raon...";
+                    if (raonStatusText != null) raonStatusText.text = "Status: Connecting to Raon...";
                     await _gm.raonClient.CheckConnectionAsync();
                     RefreshRaonStatus();
                 });

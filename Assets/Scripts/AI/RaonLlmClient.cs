@@ -51,7 +51,7 @@ namespace Doodle.AI
                                        (config == null || config.preferEmbeddedServer) &&
                                        EndpointUrl.Contains($":{embeddedHost.port}/");
         public bool IsRequestInFlight { get; private set; }
-        public string StatusSummary { get; private set; } = "Ładowanie Raon...";
+        public string StatusSummary { get; private set; } = "Loading Raon...";
 
         public event Action StatusChanged;
 
@@ -92,7 +92,7 @@ namespace Doodle.AI
             if (!_runtimeEnabled)
             {
                 IsOnline = false;
-                StatusSummary = "Wyłączony (tryb lokalny)";
+                StatusSummary = "Disabled (Local Mode)";
                 StatusChanged?.Invoke();
                 return;
             }
@@ -100,11 +100,11 @@ namespace Doodle.AI
             if (embeddedHost != null && embeddedHost.IsBundledAvailable && (config == null || config.preferEmbeddedServer))
             {
                 _runtimeUrl = embeddedHost.EmbeddedChatUrl;
-                StatusSummary = embeddedHost.IsReady ? "Raon Online (wbudowany)" : "Ładowanie Raon-1-nano...";
+                StatusSummary = embeddedHost.IsReady ? "Raon Online (Embedded)" : "Loading Raon-1-nano...";
                 StatusChanged?.Invoke();
                 bool ready = await embeddedHost.EnsureStartedAsync();
                 IsOnline = ready;
-                StatusSummary = ready ? "Raon Online (wbudowany)" : "Offline (tryb lokalny)";
+                StatusSummary = ready ? "Raon Online (Embedded)" : "Offline (Local Mode)";
                 StatusChanged?.Invoke();
             }
             else
@@ -146,7 +146,7 @@ namespace Doodle.AI
             if (!_runtimeEnabled)
             {
                 IsOnline = false;
-                StatusSummary = "Wyłączony (tryb lokalny)";
+                StatusSummary = "Disabled (Local Mode)";
             }
             StatusChanged?.Invoke();
         }
@@ -156,7 +156,7 @@ namespace Doodle.AI
             if (!_runtimeEnabled)
             {
                 IsOnline = false;
-                StatusSummary = "Wyłączony (tryb lokalny)";
+                StatusSummary = "Disabled (Local Mode)";
                 StatusChanged?.Invoke();
                 return false;
             }
@@ -165,7 +165,7 @@ namespace Doodle.AI
             {
                 bool started = await embeddedHost.EnsureStartedAsync();
                 IsOnline = started;
-                StatusSummary = started ? "Raon Online (wbudowany)" : "Offline (tryb lokalny)";
+                StatusSummary = started ? "Raon Online (Embedded)" : "Offline (Local Mode)";
                 StatusChanged?.Invoke();
                 return started;
             }
@@ -190,8 +190,8 @@ namespace Doodle.AI
 
                 IsOnline = reachable;
                 StatusSummary = reachable
-                    ? (IsUsingEmbedded ? "Raon Online (wbudowany)" : "Raon Online")
-                    : "Offline (tryb lokalny)";
+                    ? (IsUsingEmbedded ? "Raon Online (Embedded)" : "Raon Online")
+                    : "Offline (Local Mode)";
                 StatusChanged?.Invoke();
                 return reachable;
             }
@@ -270,13 +270,13 @@ namespace Doodle.AI
                     if (req.result != UnityWebRequest.Result.Success)
                     {
                         IsOnline = false;
-                        StatusSummary = "Offline (tryb lokalny)";
+                        StatusSummary = "Offline (Local Mode)";
                         StatusChanged?.Invoke();
                         return null;
                     }
 
                     IsOnline = true;
-                    StatusSummary = IsUsingEmbedded ? "Raon Online (wbudowany)" : "Raon Online";
+                    StatusSummary = IsUsingEmbedded ? "Raon Online (Embedded)" : "Raon Online";
                     StatusChanged?.Invoke();
 
                     return ExtractAssistantContent(req.downloadHandler.text);
@@ -285,7 +285,7 @@ namespace Doodle.AI
             catch
             {
                 IsOnline = false;
-                StatusSummary = "Offline (tryb lokalny)";
+                StatusSummary = "Offline (Local Mode)";
                 StatusChanged?.Invoke();
                 return null;
             }
@@ -391,7 +391,7 @@ namespace Doodle.AI
                             action = NormalizeAction(dto.action),
                             plotX = dto.plotX,
                             plotY = dto.plotY,
-                            speech = TrimSpeech(string.IsNullOrWhiteSpace(dto.speech) ? "Plum!" : dto.speech)
+                            speech = TrimSpeech(string.IsNullOrWhiteSpace(dto.speech) ? "Splash!" : dto.speech)
                         };
                     }
                 }
@@ -441,7 +441,7 @@ namespace Doodle.AI
 
         private static string TrimSpeech(string text)
         {
-            if (string.IsNullOrWhiteSpace(text)) return "Plum!";
+            if (string.IsNullOrWhiteSpace(text)) return "Splash!";
             string singleLine = Regex.Replace(text.Trim(), "\\s+", " ");
             return singleLine.Length > 130 ? singleLine.Substring(0, 127) + "..." : singleLine;
         }
