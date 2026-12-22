@@ -1,6 +1,6 @@
 # Doodle — Sunberry Clearing (Cozy Creature Farm Sim)
 
-A cozy 3D farming simulation built in Unity 6 (C#, URP) with an **embedded KRAFTON Raon-1-nano LLM** powering an autonomous water companion (**Droplet**) and an interactive tutorial mentor (**Guide Rowan**).
+A cozy 3D farming simulation built in Unity 6 (C#, URP) with an **embedded KRAFTON Raon-1-nano LLM** powering two command-only companion creatures (**Droplet** & **Sproutling**) and an interactive tutorial mentor (**Guide Rowan**).
 
 Full Game Design Document: [`docs/GDD.md`](docs/GDD.md).
 
@@ -15,11 +15,13 @@ Full Game Design Document: [`docs/GDD.md`](docs/GDD.md).
 
 - **Sunlit 3D Clearing:** Stylized low-poly cel-shaded clearing (`Doodle/CozyToon` + `Doodle/CozyGradientSky` + URP Volume).
 - **4×3 Farm Grid (`FarmGrid` / `FarmPlot`):** `Empty → Tilled → Planted → Watered → Ripe Sunberries`.
-- **Autonomous Water Companion (`Droplet`):** Always-on KRAFTON Raon-1-nano brain with live Energy, Mood, and Bond; autonomously waters dry plots on a baked `NavMeshSurface`, shares spontaneous thoughts, and obeys conversational commands (`water_nearest`, `water_all`, `water_plot`, `follow_player`, `goto_chest`, `goto_guide`, `rest`, `celebrate`).
-- **Interactive Tutorial Guide (`Guide Rowan`):** Walk up and ask anything about controls, farming, the storage chest, or commanding Droplet — aware of your real-time farm progress.
+- **Command-Only Companion Creatures (KRAFTON Raon-1-nano):** Neither creature farms on its own — both wait peacefully in place until you walk up, open chat, and give them an order!
+  - **Droplet (Water Companion):** Waters dry planted plots on command (`water_nearest`, `water_all`, `water_plot`, `follow_player`, `goto_chest`, `goto_guide`, `rest`, `celebrate`).
+  - **Sproutling (Planting & Harvest Companion):** Plants seeds on tilled/empty plots and harvests ripe Sunberries straight into the wooden Storage Chest on command (`plant_nearest`, `plant_all`, `plant_plot`, `harvest_nearest`, `harvest_all`, `tend_all`, `follow_player`, `goto_chest`, `goto_guide`, `rest`, `celebrate`).
+- **Interactive Tutorial Guide (`Guide Rowan`):** Walk up and ask anything about controls, farming, the storage chest, or commanding Droplet and Sproutling — aware of your real-time farm progress.
 - **Controls:**
   - `WASD` / Arrow keys — Move
-  - `E` / `Space` / Left Click — Till, plant, water, harvest, store crops in chest, or talk when near Droplet / Guide Rowan
+  - `E` / `Space` / Left Click — Till, plant, water, harvest, store crops in chest, or talk when near Droplet / Sproutling / Guide Rowan
   - `T` — Open multi-turn chat with a nearby character
   - `Esc` — Close chat / Pause, audio sliders (`MusicVol` / `SFXVol`), and embedded Raon status
 

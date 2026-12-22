@@ -420,6 +420,12 @@ namespace Doodle.AI
                 case "water_nearest":
                 case "water_all":
                 case "water_plot":
+                case "plant_nearest":
+                case "plant_all":
+                case "plant_plot":
+                case "harvest_nearest":
+                case "harvest_all":
+                case "tend_all":
                 case "follow_player":
                 case "goto_chest":
                 case "goto_guide":
@@ -428,11 +434,16 @@ namespace Doodle.AI
                 case "idle":
                     return lower;
                 default:
+                    if (lower.Contains("tend")) return "tend_all";
+                    if (lower.Contains("all") && lower.Contains("harvest")) return "harvest_all";
+                    if (lower.Contains("harvest") || lower.Contains("pick") || lower.Contains("collect")) return "harvest_nearest";
+                    if (lower.Contains("all") && (lower.Contains("plant") || lower.Contains("sow") || lower.Contains("seed"))) return "plant_all";
+                    if (lower.Contains("plant") || lower.Contains("sow") || lower.Contains("seed")) return "plant_nearest";
                     if (lower.Contains("all") && lower.Contains("water")) return "water_all";
                     if (lower.Contains("water")) return "water_nearest";
                     if (lower.Contains("follow")) return "follow_player";
-                    if (lower.Contains("chest") || lower.Contains("skrzyn")) return "goto_chest";
-                    if (lower.Contains("guide") || lower.Contains("bart")) return "goto_guide";
+                    if (lower.Contains("chest")) return "goto_chest";
+                    if (lower.Contains("guide") || lower.Contains("rowan")) return "goto_guide";
                     if (lower.Contains("rest") || lower.Contains("sleep")) return "rest";
                     if (lower.Contains("celebrat") || lower.Contains("happy")) return "celebrate";
                     return "idle";

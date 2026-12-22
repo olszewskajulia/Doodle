@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -31,7 +32,7 @@ namespace Doodle.Core
         public FarmTaskBoard taskBoard;
         public StorageChest storageChest;
         public PlayerController player;
-        public CreatureWorker mainCreature;
+        public List<CreatureWorker> creatures = new List<CreatureWorker>();
         public TutorialNpcBrain tutorialNpc;
         public CozyAudio cozyAudio;
         public CozyVfx cozyVfx;
@@ -46,6 +47,8 @@ namespace Doodle.Core
         public int StoredCrops { get; private set; }
         public int HarvestedTotal { get; private set; }
         public int CreatureWaterCount { get; private set; }
+        public int CreaturePlantCount { get; private set; }
+        public int CreatureHarvestCount { get; private set; }
         public bool MilestoneCelebrated { get; private set; }
         public bool SandboxMode { get; private set; }
 
@@ -64,6 +67,8 @@ namespace Doodle.Core
             StoredCrops = 0;
             HarvestedTotal = 0;
             CreatureWaterCount = 0;
+            CreaturePlantCount = 0;
+            CreatureHarvestCount = 0;
             MilestoneCelebrated = false;
             SandboxMode = false;
             _titleBootGuard = 0.25f;
@@ -121,7 +126,7 @@ namespace Doodle.Core
                 return;
             }
 
-            // Proximity-based conversation: press T when near Kroplik or Guide Bartek!
+            // Proximity-based conversation: press T when near Droplet, Sproutling, or Guide Rowan!
             if (State == GameState.Playing && !IsChatOpen && kb != null && kb.tKey.wasPressedThisFrame)
             {
                 ITalkableNpc nearby = FindTalkableInRange(player != null ? player.transform.position : Vector3.zero, requireInRange: true);
@@ -131,7 +136,7 @@ namespace Doodle.Core
                 }
                 else if (player != null)
                 {
-                    cozyVfx?.SpawnFloatingText("Walk closer to Droplet or Rowan!", player.transform.position + Vector3.up * 1.6f, Palette.UiAccent);
+                    cozyVfx?.SpawnFloatingText("Walk closer to Droplet, Sproutling, or Rowan!", player.transform.position + Vector3.up * 1.6f, Palette.UiAccent);
                 }
             }
         }
@@ -155,7 +160,14 @@ namespace Doodle.Core
                 }
             }
 
-            if (mainCreature != null && mainCreature.brain != null) Consider(mainCreature.brain);
+            if (creatures != null)
+            {
+                for (int i = 0; i < creatures.Count; i++)
+                {
+                    var c = creatures[i];
+                    if (c != null && c.brain != null) Consider(c.brain);
+                }
+            }
             if (tutorialNpc != null) Consider(tutorialNpc);
             return best;
         }
@@ -292,6 +304,21 @@ namespace Doodle.Core
             CreatureWaterCount++;
             StatsChanged?.Invoke();
             cozyVfx?.SpawnFloatingText("Watered!", plotPos + Vector3.up * 1.15f, Palette.UiWater);
+        }
+
+        public void NotifyCreaturePlanted(Vector3 plotPos)
+        {
+            CreaturePlantCount++;
+            StatsChanged?.Invoke();
+            cozyVfx?.SpawnFloatingText("Planted!", plotPos + Vector3.up * 1.15f, Palette.CropSprout);
+        }
+
+        public void NotifyCreatureHarvested(Vector3 plotPos)
+        {
+            CreatureHarvestCount++;
+            HarvestedTotal++;
+            StatsChanged?.Invoke();
+            cozyVfx?.SpawnFloatingText("Harvested!", plotPos + Vector3.up * 1.15f, Palette.CropRipeGlow);
         }
 
         public void TriggerMilestone(Vector3 celebrationOrigin)

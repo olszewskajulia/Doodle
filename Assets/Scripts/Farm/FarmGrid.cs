@@ -9,14 +9,18 @@ namespace Doodle.Farm
 
         private void Start()
         {
-            // Seed a living starting clearing: 2 dry planted plots (so Kropliki spring into action immediately),
-            // 1 tilled plot ready to sow, and 1 watered sprout already growing.
-            if (plots.Count >= 4)
+            // Seed a rich starting clearing so the player can immediately test all commands:
+            // 2 dry planted plots (for Droplet to water on command),
+            // 2 tilled plots (for Sproutling to plant on command),
+            // 2 ripe Sunberry plots (for Sproutling or player to harvest on command).
+            if (plots.Count >= 6)
             {
                 plots[0].InitializeState(PlotState.Planted);
                 plots[1].InitializeState(PlotState.Planted);
                 plots[2].InitializeState(PlotState.Tilled);
-                plots[3].InitializeState(PlotState.Watered);
+                plots[3].InitializeState(PlotState.Tilled);
+                plots[4].InitializeState(PlotState.Mature);
+                plots[5].InitializeState(PlotState.Mature);
             }
         }
 

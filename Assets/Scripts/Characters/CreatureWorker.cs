@@ -6,13 +6,21 @@ using Doodle.Farm;
 
 namespace Doodle.Characters
 {
+    public enum CreatureRole
+    {
+        Waterer,
+        PlanterHarvester
+    }
+
     public enum CreatureState
     {
         Idle,
         MovingToPlot,
         Watering,
+        Planting,
+        Harvesting,
+        DeliveringToChest,
         Celebrating,
-        Wandering,
         FollowingPlayer,
         Resting,
         Listening,
@@ -20,54 +28,57 @@ namespace Doodle.Characters
     }
 
     /// <summary>
-    /// Autonomous watering companion ("Kroplik") using NavMeshAgent and FarmTaskBoard,
-    /// continuously living on the clearing and executing advanced KRAFTON Raon LLM orders.
+    /// Command-driven farm companion using NavMeshAgent and FarmTaskBoard.
+    /// Does NOT perform farm tasks until explicitly ordered by the player via chat/Raon LLM.
+    /// Supports Waterer (Droplet) and PlanterHarvester (Sproutling) specializations.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public class CreatureWorker : MonoBehaviour
     {
-        [Header("Identity")]
+        private enum JobKind { None, Water, Plant, Harvest }
+
+        [Header("Identity & Role")]
         public string creatureName = "Droplet";
+        public CreatureRole role = CreatureRole.Waterer;
+        public bool autonomousWorkEnabled = false;
 
         [Header("Work Tuning")]
-        public float searchInterval = 0.6f;
-        public float wateringDuration = 1.25f;
-        public float celebrateDuration = 0.95f;
-        public float wanderRadius = 5.5f;
+        public float actionDuration = 1.15f;
+        public float celebrateDuration = 0.9f;
         public Vector3 homePosition;
 
         [Header("Visuals & Status Icons")]
         public ProceduralMotion motion;
         public CreatureLlmBrain brain;
         public GameObject highlightRing;
+        public GameObject carriedFruitVisual;
         public Transform statusIconRoot;
-        public GameObject dropletIcon;
+        public GameObject workIcon;
         public GameObject heartIcon;
         public GameObject restIcon;
 
         public CreatureState State { get; private set; } = CreatureState.Idle;
         public FarmPlot ReservedPlot { get; private set; }
+        public int CarriedCrops { get; private set; }
 
         private NavMeshAgent _agent;
+        private JobKind _activeJob = JobKind.None;
+        private bool _batchRepeat;
+        private bool _tendAllChain;
         private float _stateTimer;
-        private float _searchTimer;
-        private float _waterSplashTick;
+        private float _actionVfxTick;
         private float _followRepathTimer;
         private float _lastYaw;
-        private bool _waterAllMode;
         private Transform _listenTarget;
-        private Vector3 _targetPoint;
 
         private void Awake()
         {
             _agent = GetComponent<NavMeshAgent>();
             if (brain == null) brain = GetComponent<CreatureLlmBrain>();
-            if (homePosition == Vector3.zero)
-            {
-                homePosition = transform.position;
-            }
+            if (homePosition == Vector3.zero) homePosition = transform.position;
             _lastYaw = transform.eulerAngles.y;
             SetHighlighted(false);
+            RefreshCarriedFruitVisual();
             UpdateStatusIcons();
         }
 
@@ -79,22 +90,16 @@ namespace Doodle.Characters
         public void SetHighlighted(bool active)
         {
             if (highlightRing != null && highlightRing.activeSelf != active)
-            {
                 highlightRing.SetActive(active);
-            }
         }
 
         public void BeginListening(Transform speaker)
         {
             _listenTarget = speaker;
-            if (State == CreatureState.Idle || State == CreatureState.Wandering || State == CreatureState.Resting)
+            if (State == CreatureState.Idle || State == CreatureState.Resting)
             {
                 State = CreatureState.Listening;
-                if (_agent.isOnNavMesh)
-                {
-                    _agent.isStopped = true;
-                    _agent.ResetPath();
-                }
+                StopAgent();
                 UpdateStatusIcons();
                 motion?.TriggerActionPop(0.75f);
             }
@@ -105,9 +110,7 @@ namespace Doodle.Characters
             _listenTarget = null;
             if (State == CreatureState.Listening)
             {
-                if (_agent.isOnNavMesh) _agent.isStopped = false;
                 State = CreatureState.Idle;
-                _stateTimer = 0.8f;
                 UpdateStatusIcons();
             }
         }
@@ -125,13 +128,6 @@ namespace Doodle.Characters
                 return;
             }
 
-            if (_agent.isOnNavMesh && _agent.isStopped &&
-                State != CreatureState.Watering && State != CreatureState.Celebrating &&
-                State != CreatureState.Resting && State != CreatureState.Listening)
-            {
-                _agent.isStopped = false;
-            }
-
             switch (State)
             {
                 case CreatureState.Idle:
@@ -143,11 +139,17 @@ namespace Doodle.Characters
                 case CreatureState.Watering:
                     TickWatering(dt);
                     break;
+                case CreatureState.Planting:
+                    TickPlanting(dt);
+                    break;
+                case CreatureState.Harvesting:
+                    TickHarvesting(dt);
+                    break;
+                case CreatureState.DeliveringToChest:
+                    TickDeliveringToChest();
+                    break;
                 case CreatureState.Celebrating:
                     TickCelebrating(dt);
-                    break;
-                case CreatureState.Wandering:
-                    TickWandering(dt);
                     break;
                 case CreatureState.FollowingPlayer:
                     TickFollowingPlayer(dt);
@@ -172,23 +174,23 @@ namespace Doodle.Characters
             BillboardStatusIcon();
         }
 
-        // --- High-level orders invoked by CreatureLlmBrain (KRAFTON Raon) ---
+        // --- Waterer Orders (Droplet) ---
 
         public bool OrderWaterNearest()
         {
-            _waterAllMode = false;
-            ReleaseCurrentTask();
-            return TryAcquireWateringJob();
+            if (role != CreatureRole.Waterer) return false;
+            ClearBatchFlags();
+            return StartJob(JobKind.Water, -1, -1);
         }
 
         public bool OrderWaterAll()
         {
-            _waterAllMode = true;
-            ReleaseCurrentTask();
-            if (!TryAcquireWateringJob())
+            if (role != CreatureRole.Waterer) return false;
+            ClearBatchFlags();
+            _batchRepeat = true;
+            if (!StartJob(JobKind.Water, -1, -1))
             {
-                _waterAllMode = false;
-                OrderCelebrate();
+                _batchRepeat = false;
                 return false;
             }
             return true;
@@ -196,46 +198,78 @@ namespace Doodle.Characters
 
         public bool OrderWaterPlot(int gridX, int gridY)
         {
-            _waterAllMode = false;
-            var gm = GameManager.Instance;
-            if (gm == null || gm.farmGrid == null || !_agent.isOnNavMesh) return false;
+            if (role != CreatureRole.Waterer) return false;
+            ClearBatchFlags();
+            return StartJob(JobKind.Water, gridX, gridY);
+        }
 
-            ReleaseCurrentTask();
+        // --- Planter & Harvester Orders (Sproutling) ---
 
-            FarmPlot chosen = null;
-            float bestScore = float.MaxValue;
-            for (int i = 0; i < gm.farmGrid.plots.Count; i++)
+        public bool OrderPlantNearest()
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            return StartJob(JobKind.Plant, -1, -1);
+        }
+
+        public bool OrderPlantAll()
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            _batchRepeat = true;
+            if (!StartJob(JobKind.Plant, -1, -1))
             {
-                var p = gm.farmGrid.plots[i];
-                if (p == null || !p.NeedsWatering || p.IsReserved) continue;
-
-                float dx = gridX >= 0 ? Mathf.Abs(p.gridX - gridX) : 0f;
-                float dy = gridY >= 0 ? Mathf.Abs(p.gridY - gridY) : 0f;
-                float score = dx * 2f + dy;
-                if (score < bestScore)
-                {
-                    bestScore = score;
-                    chosen = p;
-                }
+                _batchRepeat = false;
+                return false;
             }
+            return true;
+        }
 
-            if (chosen != null && chosen.TryReserve(this))
+        public bool OrderPlantPlot(int gridX, int gridY)
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            return StartJob(JobKind.Plant, gridX, gridY);
+        }
+
+        public bool OrderHarvestNearest()
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            return StartJob(JobKind.Harvest, -1, -1);
+        }
+
+        public bool OrderHarvestAll()
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            _batchRepeat = true;
+            if (!StartJob(JobKind.Harvest, -1, -1))
             {
-                ReservedPlot = chosen;
-                _agent.isStopped = false;
-                _agent.SetDestination(chosen.transform.position);
-                State = CreatureState.MovingToPlot;
-                UpdateStatusIcons();
-                motion?.TriggerActionPop(0.95f);
-                return true;
+                _batchRepeat = false;
+                return false;
             }
+            return true;
+        }
 
+        public bool OrderTendAll()
+        {
+            if (role != CreatureRole.PlanterHarvester) return false;
+            ClearBatchFlags();
+            _batchRepeat = true;
+            _tendAllChain = true;
+            if (StartJob(JobKind.Harvest, -1, -1)) return true;
+            _tendAllChain = false;
+            if (StartJob(JobKind.Plant, -1, -1)) return true;
+            _batchRepeat = false;
             return false;
         }
 
+        // --- Shared Social & Navigation Orders ---
+
         public void OrderFollowPlayer(float duration = 18f)
         {
-            _waterAllMode = false;
+            ClearBatchFlags();
             ReleaseCurrentTask();
             State = CreatureState.FollowingPlayer;
             _stateTimer = Mathf.Max(3f, duration);
@@ -259,51 +293,124 @@ namespace Doodle.Characters
             OrderGoToWorldPoint(guide.transform.position + new Vector3(1.5f, 0f, 0.3f));
         }
 
-        private void OrderGoToWorldPoint(Vector3 worldPos)
-        {
-            _waterAllMode = false;
-            ReleaseCurrentTask();
-            if (!_agent.isOnNavMesh) return;
-            if (NavMesh.SamplePosition(worldPos, out NavMeshHit hit, 3f, NavMesh.AllAreas))
-            {
-                _targetPoint = hit.position;
-                _agent.isStopped = false;
-                _agent.SetDestination(_targetPoint);
-                State = CreatureState.GoingToPoint;
-                UpdateStatusIcons();
-                motion?.TriggerActionPop(0.95f);
-            }
-        }
-
         public void OrderRest(float duration = 12f)
         {
-            _waterAllMode = false;
+            ClearBatchFlags();
             ReleaseCurrentTask();
             State = CreatureState.Resting;
             _stateTimer = Mathf.Max(3f, duration);
-            if (_agent.isOnNavMesh)
-            {
-                _agent.isStopped = true;
-                _agent.ResetPath();
-            }
+            StopAgent();
             UpdateStatusIcons();
             motion?.TriggerActionPop(0.6f);
         }
 
         public void OrderCelebrate()
         {
-            _waterAllMode = false;
+            ClearBatchFlags();
             ReleaseCurrentTask();
             State = CreatureState.Celebrating;
-            _stateTimer = celebrateDuration + 0.55f;
-            if (_agent.isOnNavMesh)
-            {
-                _agent.isStopped = true;
-                _agent.ResetPath();
-            }
+            _stateTimer = celebrateDuration + 0.5f;
+            StopAgent();
             UpdateStatusIcons();
             motion?.TriggerActionPop(1.35f);
             GameManager.Instance?.cozyVfx?.PlayHarvestBurst(transform.position + Vector3.up * 0.9f);
+        }
+
+        private bool StartJob(JobKind kind, int gridX, int gridY)
+        {
+            var gm = GameManager.Instance;
+            if (gm == null || gm.farmGrid == null || gm.taskBoard == null || !_agent.isOnNavMesh) return false;
+
+            ReleaseCurrentTask();
+            FarmPlot chosen = null;
+
+            if (gridX >= 0 || gridY >= 0)
+            {
+                float bestScore = float.MaxValue;
+                foreach (var p in gm.farmGrid.plots)
+                {
+                    if (p == null || p.IsReserved || !PlotMatchesJob(p, kind)) continue;
+                    float dx = gridX >= 0 ? Mathf.Abs(p.gridX - gridX) : 0f;
+                    float dy = gridY >= 0 ? Mathf.Abs(p.gridY - gridY) : 0f;
+                    float score = dx * 2f + dy;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        chosen = p;
+                    }
+                }
+                if (chosen != null && !chosen.TryReserve(this)) chosen = null;
+            }
+            else
+            {
+                switch (kind)
+                {
+                    case JobKind.Water:
+                        gm.taskBoard.TryClaimWateringTask(this, transform.position, out chosen);
+                        break;
+                    case JobKind.Plant:
+                        gm.taskBoard.TryClaimPlantingTask(this, transform.position, out chosen);
+                        break;
+                    case JobKind.Harvest:
+                        gm.taskBoard.TryClaimHarvestingTask(this, transform.position, out chosen);
+                        break;
+                }
+            }
+
+            if (chosen == null) return false;
+
+            _activeJob = kind;
+            ReservedPlot = chosen;
+            _agent.isStopped = false;
+            _agent.SetDestination(chosen.transform.position);
+            State = CreatureState.MovingToPlot;
+            UpdateStatusIcons();
+            motion?.TriggerActionPop(0.9f);
+            return true;
+        }
+
+        private static bool PlotMatchesJob(FarmPlot p, JobKind kind)
+        {
+            switch (kind)
+            {
+                case JobKind.Water: return p.NeedsWatering;
+                case JobKind.Plant: return p.CanTillAndPlant;
+                case JobKind.Harvest: return p.NeedsHarvesting;
+                default: return false;
+            }
+        }
+
+        private void OrderGoToWorldPoint(Vector3 worldPos)
+        {
+            ClearBatchFlags();
+            ReleaseCurrentTask();
+            if (!_agent.isOnNavMesh) return;
+            if (NavMesh.SamplePosition(worldPos, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+            {
+                _agent.isStopped = false;
+                _agent.SetDestination(hit.position);
+                State = CreatureState.GoingToPoint;
+                UpdateStatusIcons();
+                motion?.TriggerActionPop(0.95f);
+            }
+        }
+
+        private void TickIdle(float dt)
+        {
+            // Strictly command-only: wait patiently until the player gives an order!
+            StopAgent();
+
+            // Gently face the player if they walk close
+            var player = GameManager.Instance != null ? GameManager.Instance.player : null;
+            if (player != null)
+            {
+                Vector3 toPlayer = player.transform.position - transform.position;
+                toPlayer.y = 0f;
+                if (toPlayer.magnitude <= 4.2f && toPlayer.sqrMagnitude > 0.01f)
+                {
+                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(toPlayer.normalized), 4f * dt);
+                }
+            }
         }
 
         private void TickListening(float dt)
@@ -313,12 +420,7 @@ namespace Doodle.Characters
                 EndListening();
                 return;
             }
-            Vector3 dir = _listenTarget.position - transform.position;
-            dir.y = 0f;
-            if (dir.sqrMagnitude > 0.01f)
-            {
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir.normalized), 8f * dt);
-            }
+            FacePosition(_listenTarget.position, dt);
         }
 
         private void TickGoingToPoint()
@@ -330,49 +432,13 @@ namespace Doodle.Characters
             }
         }
 
-        private void TickIdle(float dt)
-        {
-            _searchTimer -= dt;
-            if (_searchTimer <= 0f)
-            {
-                _searchTimer = searchInterval;
-                if (TryAcquireWateringJob()) return;
-            }
-
-            _stateTimer -= dt;
-            if (_stateTimer <= 0f)
-            {
-                StartWandering();
-            }
-        }
-
-        private void TickWandering(float dt)
-        {
-            _searchTimer -= dt;
-            if (_searchTimer <= 0f)
-            {
-                _searchTimer = searchInterval;
-                if (TryAcquireWateringJob()) return;
-            }
-
-            if (!_agent.isOnNavMesh) return;
-            if (!_agent.pathPending && _agent.remainingDistance <= _agent.stoppingDistance + 0.15f)
-            {
-                State = CreatureState.Idle;
-                _stateTimer = Random.Range(1.4f, 2.8f);
-                UpdateStatusIcons();
-            }
-        }
-
         private void TickFollowingPlayer(float dt)
         {
             _stateTimer -= dt;
             var player = GameManager.Instance != null ? GameManager.Instance.player : null;
             if (_stateTimer <= 0f || player == null)
             {
-                State = CreatureState.Idle;
-                _stateTimer = 0.5f;
-                UpdateStatusIcons();
+                ReturnToIdle();
                 return;
             }
 
@@ -382,19 +448,16 @@ namespace Doodle.Characters
                 _followRepathTimer = 0.35f;
                 Vector3 toPlayer = player.transform.position - transform.position;
                 toPlayer.y = 0f;
-                if (toPlayer.magnitude > 2.15f)
+                if (toPlayer.magnitude > 2.2f)
                 {
-                    Vector3 target = player.transform.position - toPlayer.normalized * 1.75f;
+                    Vector3 target = player.transform.position - toPlayer.normalized * 1.8f;
                     _agent.isStopped = false;
                     _agent.SetDestination(target);
                 }
                 else
                 {
                     _agent.isStopped = true;
-                    if (toPlayer.sqrMagnitude > 0.01f)
-                    {
-                        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(toPlayer.normalized), 8f * dt);
-                    }
+                    FacePosition(player.transform.position, dt);
                 }
             }
         }
@@ -404,22 +467,15 @@ namespace Doodle.Characters
             _stateTimer -= dt;
             if (_stateTimer <= 0f)
             {
-                if (_agent.isOnNavMesh) _agent.isStopped = false;
-                State = CreatureState.Idle;
-                _stateTimer = 0.5f;
-                _searchTimer = 0.1f;
-                UpdateStatusIcons();
+                ReturnToIdle();
             }
         }
 
         private void TickMovingToPlot()
         {
-            if (ReservedPlot == null || !ReservedPlot.NeedsWatering)
+            if (ReservedPlot == null || !PlotMatchesJob(ReservedPlot, _activeJob))
             {
-                ReleaseCurrentTask();
-                State = CreatureState.Idle;
-                _stateTimer = 0.4f;
-                UpdateStatusIcons();
+                ContinueBatchOrCelebrate();
                 return;
             }
 
@@ -427,13 +483,18 @@ namespace Doodle.Characters
             Vector3 flatDelta = ReservedPlot.transform.position - transform.position;
             flatDelta.y = 0f;
 
-            if (flatDelta.magnitude <= 1.35f)
+            if (flatDelta.magnitude <= 1.38f)
             {
-                _agent.isStopped = true;
-                _agent.ResetPath();
-                State = CreatureState.Watering;
-                _stateTimer = wateringDuration;
-                _waterSplashTick = 0.05f;
+                StopAgent();
+                _stateTimer = actionDuration;
+                _actionVfxTick = 0.05f;
+                switch (_activeJob)
+                {
+                    case JobKind.Water: State = CreatureState.Watering; break;
+                    case JobKind.Plant: State = CreatureState.Planting; break;
+                    case JobKind.Harvest: State = CreatureState.Harvesting; break;
+                    default: ReturnToIdle(); return;
+                }
                 UpdateStatusIcons();
                 motion?.TriggerActionPop(1.1f);
             }
@@ -443,24 +504,15 @@ namespace Doodle.Characters
         {
             if (ReservedPlot == null || !ReservedPlot.NeedsWatering)
             {
-                ReleaseCurrentTask();
-                State = CreatureState.Idle;
-                _stateTimer = 0.4f;
-                UpdateStatusIcons();
+                ContinueBatchOrCelebrate();
                 return;
             }
 
-            Vector3 dir = ReservedPlot.transform.position - transform.position;
-            dir.y = 0f;
-            if (dir.sqrMagnitude > 0.001f)
+            FacePosition(ReservedPlot.transform.position, dt);
+            _actionVfxTick -= dt;
+            if (_actionVfxTick <= 0f)
             {
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir.normalized), 10f * dt);
-            }
-
-            _waterSplashTick -= dt;
-            if (_waterSplashTick <= 0f)
-            {
-                _waterSplashTick = 0.36f;
+                _actionVfxTick = 0.36f;
                 motion?.TriggerActionPop(0.8f);
                 GameManager.Instance?.cozyVfx?.PlayWaterSplash(ReservedPlot.transform.position + Vector3.up * 0.4f);
             }
@@ -471,17 +523,111 @@ namespace Doodle.Characters
                 FarmPlot finished = ReservedPlot;
                 ReservedPlot = null;
                 finished.Water(byCreature: true);
+                ContinueBatchOrCelebrate();
+            }
+        }
 
-                if (_waterAllMode && TryAcquireWateringJob())
+        private void TickPlanting(float dt)
+        {
+            if (ReservedPlot == null || !ReservedPlot.CanTillAndPlant)
+            {
+                ContinueBatchOrCelebrate();
+                return;
+            }
+
+            FacePosition(ReservedPlot.transform.position, dt);
+            _actionVfxTick -= dt;
+            if (_actionVfxTick <= 0f)
+            {
+                _actionVfxTick = 0.36f;
+                motion?.TriggerActionPop(0.8f);
+                GameManager.Instance?.cozyVfx?.PlaySoilBurst(ReservedPlot.transform.position + Vector3.up * 0.25f);
+            }
+
+            _stateTimer -= dt;
+            if (_stateTimer <= 0f)
+            {
+                FarmPlot finished = ReservedPlot;
+                ReservedPlot = null;
+                finished.Plant(byCreature: true);
+                ContinueBatchOrCelebrate();
+            }
+        }
+
+        private void TickHarvesting(float dt)
+        {
+            if (ReservedPlot == null || !ReservedPlot.NeedsHarvesting)
+            {
+                ContinueBatchOrCelebrate();
+                return;
+            }
+
+            FacePosition(ReservedPlot.transform.position, dt);
+            _actionVfxTick -= dt;
+            if (_actionVfxTick <= 0f)
+            {
+                _actionVfxTick = 0.36f;
+                motion?.TriggerActionPop(0.9f);
+                GameManager.Instance?.cozyVfx?.PlayHarvestBurst(ReservedPlot.transform.position + Vector3.up * 0.45f);
+            }
+
+            _stateTimer -= dt;
+            if (_stateTimer <= 0f)
+            {
+                FarmPlot finished = ReservedPlot;
+                ReservedPlot = null;
+                if (finished.Harvest(byCreature: true))
                 {
-                    return;
+                    CarriedCrops++;
+                    RefreshCarriedFruitVisual();
                 }
 
-                _waterAllMode = false;
-                State = CreatureState.Celebrating;
-                _stateTimer = celebrateDuration;
-                UpdateStatusIcons();
-                motion?.TriggerActionPop(1.35f);
+                // Carry harvested Sunberry directly to the Storage Chest!
+                var chest = GameManager.Instance != null ? GameManager.Instance.storageChest : null;
+                if (chest != null && CarriedCrops > 0 && _agent.isOnNavMesh)
+                {
+                    Vector3 dropPoint = chest.transform.position + new Vector3(-1.35f, 0f, -0.35f);
+                    if (NavMesh.SamplePosition(dropPoint, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+                    {
+                        dropPoint = hit.position;
+                    }
+                    _agent.isStopped = false;
+                    _agent.SetDestination(dropPoint);
+                    State = CreatureState.DeliveringToChest;
+                    UpdateStatusIcons();
+                    motion?.TriggerActionPop(1.05f);
+                }
+                else
+                {
+                    ContinueBatchOrCelebrate();
+                }
+            }
+        }
+
+        private void TickDeliveringToChest()
+        {
+            var chest = GameManager.Instance != null ? GameManager.Instance.storageChest : null;
+            if (chest == null)
+            {
+                CarriedCrops = 0;
+                RefreshCarriedFruitVisual();
+                ContinueBatchOrCelebrate();
+                return;
+            }
+
+            Vector3 flatDelta = chest.transform.position - transform.position;
+            flatDelta.y = 0f;
+            if (flatDelta.magnitude <= 2.35f || (!_agent.pathPending && _agent.hasPath && _agent.remainingDistance <= _agent.stoppingDistance + 0.35f))
+            {
+                StopAgent();
+                int delivered = CarriedCrops;
+                CarriedCrops = 0;
+                RefreshCarriedFruitVisual();
+                if (delivered > 0)
+                {
+                    chest.DepositFromCreature(delivered);
+                }
+                ContinueBatchOrCelebrate();
             }
         }
 
@@ -490,49 +636,69 @@ namespace Doodle.Characters
             _stateTimer -= dt;
             if (_stateTimer <= 0f)
             {
-                if (_agent.isOnNavMesh) _agent.isStopped = false;
-                State = CreatureState.Idle;
-                _stateTimer = 0.35f;
-                _searchTimer = 0.05f;
-                UpdateStatusIcons();
+                ReturnToIdle();
             }
         }
 
-        private bool TryAcquireWateringJob()
+        private void ContinueBatchOrCelebrate()
         {
-            if (GameManager.Instance == null || GameManager.Instance.taskBoard == null) return false;
-            if (!_agent.isOnNavMesh) return false;
-
-            if (GameManager.Instance.taskBoard.TryClaimWateringTask(this, transform.position, out FarmPlot plot))
+            if (_batchRepeat)
             {
-                ReservedPlot = plot;
-                _agent.isStopped = false;
-                _agent.SetDestination(plot.transform.position);
-                State = CreatureState.MovingToPlot;
-                UpdateStatusIcons();
-                motion?.TriggerActionPop(0.85f);
-                return true;
+                if (_activeJob != JobKind.None && StartJob(_activeJob, -1, -1))
+                {
+                    return;
+                }
+                if (_tendAllChain && _activeJob == JobKind.Harvest)
+                {
+                    _tendAllChain = false;
+                    if (StartJob(JobKind.Plant, -1, -1))
+                    {
+                        return;
+                    }
+                }
             }
 
-            return false;
+            ClearBatchFlags();
+            _activeJob = JobKind.None;
+            State = CreatureState.Celebrating;
+            _stateTimer = celebrateDuration;
+            StopAgent();
+            UpdateStatusIcons();
+            motion?.TriggerActionPop(1.3f);
         }
 
-        private void StartWandering()
+        private void ReturnToIdle()
         {
-            if (!_agent.isOnNavMesh) return;
+            ClearBatchFlags();
+            ReleaseCurrentTask();
+            _activeJob = JobKind.None;
+            State = CreatureState.Idle;
+            StopAgent();
+            UpdateStatusIcons();
+        }
 
-            Vector2 offset = Random.insideUnitCircle * wanderRadius;
-            Vector3 candidate = homePosition + new Vector3(offset.x, 0f, offset.y);
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+        private void ClearBatchFlags()
+        {
+            _batchRepeat = false;
+            _tendAllChain = false;
+        }
+
+        private void StopAgent()
+        {
+            if (_agent != null && _agent.isOnNavMesh)
             {
-                _agent.isStopped = false;
-                _agent.SetDestination(hit.position);
-                State = CreatureState.Wandering;
-                UpdateStatusIcons();
+                _agent.isStopped = true;
+                _agent.ResetPath();
             }
-            else
+        }
+
+        private void FacePosition(Vector3 targetPos, float dt)
+        {
+            Vector3 dir = targetPos - transform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.001f)
             {
-                _stateTimer = 1.5f;
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir.normalized), 10f * dt);
             }
         }
 
@@ -545,14 +711,24 @@ namespace Doodle.Characters
             }
         }
 
+        private void RefreshCarriedFruitVisual()
+        {
+            if (carriedFruitVisual != null)
+            {
+                carriedFruitVisual.SetActive(CarriedCrops > 0);
+            }
+        }
+
         private void UpdateStatusIcons()
         {
-            if (dropletIcon != null)
-                dropletIcon.SetActive(State == CreatureState.MovingToPlot || State == CreatureState.Watering);
-            if (heartIcon != null)
-                heartIcon.SetActive(State == CreatureState.Celebrating || State == CreatureState.FollowingPlayer || State == CreatureState.Listening || State == CreatureState.GoingToPoint);
-            if (restIcon != null)
-                restIcon.SetActive(State == CreatureState.Idle || State == CreatureState.Wandering || State == CreatureState.Resting);
+            bool working = State == CreatureState.MovingToPlot || State == CreatureState.Watering ||
+                           State == CreatureState.Planting || State == CreatureState.Harvesting ||
+                           State == CreatureState.DeliveringToChest;
+            bool social = State == CreatureState.Celebrating || State == CreatureState.FollowingPlayer ||
+                          State == CreatureState.Listening || State == CreatureState.GoingToPoint;
+            if (workIcon != null) workIcon.SetActive(working);
+            if (heartIcon != null) heartIcon.SetActive(social);
+            if (restIcon != null) restIcon.SetActive(!working && !social);
         }
 
         private void BillboardStatusIcon()

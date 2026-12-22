@@ -33,6 +33,10 @@ namespace Doodle.Core
         public static readonly Color CreatureCrest = Hex("#2F85AE");
         public static readonly Color CreatureCheek = Hex("#F49595");
 
+        public static readonly Color SproutPrimary = Hex("#5CB85C");
+        public static readonly Color SproutSecondary = Hex("#EEF7D8");
+        public static readonly Color SproutLeafDark = Hex("#367A42");
+
         // Crops
         public static readonly Color SeedColor = Hex("#D8B872");
         public static readonly Color CropSprout = Hex("#8BCF54");

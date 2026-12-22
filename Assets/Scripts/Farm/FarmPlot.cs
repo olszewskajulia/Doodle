@@ -42,6 +42,9 @@ namespace Doodle.Farm
         public CreatureWorker ReservedBy { get; private set; }
         public bool IsReserved => ReservedBy != null;
         public bool NeedsWatering => State == PlotState.Planted;
+        public bool NeedsPlanting => State == PlotState.Tilled;
+        public bool CanTillAndPlant => State == PlotState.Empty || State == PlotState.Tilled;
+        public bool NeedsHarvesting => State == PlotState.Mature;
 
         private Vector3 _soilBaseScale = Vector3.one;
         private Vector3 _cropBaseScale = Vector3.one;
@@ -104,7 +107,7 @@ namespace Doodle.Farm
 
         public bool TryReserve(CreatureWorker worker)
         {
-            if (worker == null || State != PlotState.Planted) return false;
+            if (worker == null) return false;
             if (ReservedBy != null && ReservedBy != worker) return false;
             ReservedBy = worker;
             return true;
@@ -158,17 +161,26 @@ namespace Doodle.Farm
             return true;
         }
 
-        public bool Plant()
+        public bool Plant(bool byCreature = false)
         {
+            if (State == PlotState.Empty && byCreature)
+            {
+                State = PlotState.Tilled;
+            }
             if (State != PlotState.Tilled) return false;
             State = PlotState.Planted;
             GrowthProgress = 0f;
+            ReservedBy = null;
             RefreshVisuals();
             PlayPop(seedsGroup != null ? seedsGroup.transform : soilTransform);
             if (GameManager.Instance != null)
             {
                 GameManager.Instance.cozyVfx?.PlaySoilBurst(transform.position + Vector3.up * 0.2f);
                 GameManager.Instance.cozyAudio?.PlayPlant(transform.position);
+                if (byCreature)
+                {
+                    GameManager.Instance.NotifyCreaturePlanted(transform.position);
+                }
             }
             return true;
         }
@@ -194,11 +206,12 @@ namespace Doodle.Farm
             return true;
         }
 
-        public bool Harvest()
+        public bool Harvest(bool byCreature = false)
         {
             if (State != PlotState.Mature) return false;
             State = PlotState.Tilled;
             GrowthProgress = 0f;
+            ReservedBy = null;
             RefreshVisuals();
             PlayPop(soilTransform);
 
@@ -206,8 +219,15 @@ namespace Doodle.Farm
             {
                 GameManager.Instance.cozyVfx?.PlayHarvestBurst(transform.position + Vector3.up * 0.45f);
                 GameManager.Instance.cozyAudio?.PlayHarvest(transform.position);
-                GameManager.Instance.cameraOrbit?.TriggerImpulse(0.08f);
-                GameManager.Instance.AddCarriedCrop(1, transform.position);
+                if (!byCreature)
+                {
+                    GameManager.Instance.cameraOrbit?.TriggerImpulse(0.08f);
+                    GameManager.Instance.AddCarriedCrop(1, transform.position);
+                }
+                else
+                {
+                    GameManager.Instance.NotifyCreatureHarvested(transform.position);
+                }
             }
             return true;
         }

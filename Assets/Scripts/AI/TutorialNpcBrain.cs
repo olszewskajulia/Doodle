@@ -32,7 +32,7 @@ namespace Doodle.AI
         public string[] QuickPrompts => new[]
         {
             "What should I do next?",
-            "How do I command Droplet?",
+            "How do Droplet & Sproutling work?",
             "How do crops & chest work?"
         };
         public IReadOnlyList<ChatLogEntry> History => _history;
@@ -50,7 +50,7 @@ namespace Doodle.AI
             SetHighlighted(false);
             _history.Add(new ChatLogEntry(
                 npcName,
-                "Welcome to Sunberry Clearing! I'm Rowan — walk up anytime to ask about controls, growing crops, or working with Droplet.",
+                "Welcome to Sunberry Clearing! I'm Rowan — ask me anytime about controls, growing crops, or commanding Droplet and Sproutling.",
                 isPlayer: false,
                 fromLlm: false));
         }
@@ -157,16 +157,18 @@ namespace Doodle.AI
             sys.AppendLine("You are Guide Rowan, a warm, friendly mentor and tutorial NPC in the cozy 3D farming game 'Doodle: Sunberry Clearing'.");
             sys.AppendLine("Reply in natural, clear, friendly English (2-3 concise sentences, plain text only, no markdown or JSON).");
             sys.AppendLine("Exact game rules you know:");
-            sys.AppendLine("- Controls: WASD or Arrow keys to move. Press E, Space, or Left Click to till/plant/water/harvest plots, store crops in the chest, or talk when standing close to Droplet or Rowan. Press T to chat nearby. Press ESC to close chat or pause.");
-            sys.AppendLine("- Crop lifecycle: Empty grass -> Tilled soil (E) -> Planted seeds (E) -> Watered dark soil (Droplet waters automatically, or you can press E) -> Ripe golden Sunberries (E to harvest into your basket).");
-            sys.AppendLine("- Droplet is your autonomous water creature companion: he waters dry planted plots on his own, has energy and mood, and responds to chat commands like 'water the left side', 'water all plots', 'follow me', 'go to the chest', or 'rest'.");
-            sys.AppendLine("- Phase 1 Goal: harvest 6 ripe Sunberries and deposit them into the wooden Storage Chest on the right side of the garden bed.");
+            sys.AppendLine("- Controls: WASD or Arrow keys to move. Press E, Space, or Left Click to till/plant/water/harvest plots, store crops in the chest, or talk when standing close to Droplet, Sproutling, or Rowan. Press T to chat nearby. Press ESC to close chat or pause.");
+            sys.AppendLine("- Crop lifecycle: Empty grass -> Tilled soil -> Planted seeds -> Watered dark soil -> Ripe golden Sunberries -> Stored in the wooden Storage Chest.");
+            sys.AppendLine("- Both companion creatures are strictly command-only: they wait peacefully until you walk up, open chat, and give them an order!");
+            sys.AppendLine("- Droplet (blue water companion): waters dry planted plots on command ('water the left plot', 'water all plots', 'follow me', 'go to the chest', 'rest').");
+            sys.AppendLine("- Sproutling (green harvest companion): plants seeds on tilled or empty plots and harvests ripe Sunberries straight into the wooden Storage Chest on command ('plant all plots', 'harvest all ripe Sunberries', 'plant and harvest everything', 'follow me').");
+            sys.AppendLine("- Phase 1 Goal: store 6 ripe Sunberries in the wooden Storage Chest on the right side of the garden bed.");
             list.Add(new RaonChatMessage("system", sys.ToString()));
 
-            list.Add(new RaonChatMessage("user", "[PROGRESS: chest=0/6, basket=0, empty=8, tilled=1, dry_planted=2, watered=1, ripe=0]\n[QUESTION] What should I do next?"));
-            list.Add(new RaonChatMessage("assistant", "Walk up to any garden plot and press E to till and plant Sunberry seeds — Droplet will happily run over and water dry planted plots for you! Once golden Sunberries ripen, harvest them with E and carry them to the wooden Storage Chest on the right."));
+            list.Add(new RaonChatMessage("user", "[PROGRESS: chest=0/6, basket=0, empty=6, tilled=2, dry_planted=2, watered=0, ripe=2]\n[QUESTION] What should I do next?"));
+            list.Add(new RaonChatMessage("assistant", "You have two helpful companions waiting for orders! Tell Sproutling to plant the tilled plots or harvest the ripe Sunberries straight into the chest, and ask Droplet to water your dry planted plots. You can also tend any plot yourself with E."));
             list.Add(new RaonChatMessage("user", "[PROGRESS: chest=2/6, basket=2, empty=6, tilled=2, dry_planted=0, watered=2, ripe=2]\n[QUESTION] What do I do with the crops in my basket?"));
-            list.Add(new RaonChatMessage("assistant", "You're carrying 2 Sunberries right now! Walk over to the wooden Storage Chest on the right side of the garden and press E to store them — you're only 4 away from completing Phase 1."));
+            list.Add(new RaonChatMessage("assistant", "You're carrying 2 Sunberries right now! Walk over to the wooden Storage Chest on the right side of the garden and press E to store them — or ask Sproutling to harvest the remaining ripe berries for you."));
 
             for (int i = 0; i < _memory.Count; i++)
             {
@@ -197,17 +199,17 @@ namespace Doodle.AI
 
             if (low.Contains("control") || low.Contains("key") || low.Contains("move"))
             {
-                return "Use WASD or Arrow keys to move. Press E (or Left Click) to tend plots, store crops in the chest, or start a chat when standing near Droplet or me. Press T to chat nearby and ESC to close chat or pause.";
+                return "Use WASD or Arrow keys to move. Press E (or Left Click) to tend plots, store crops in the chest, or start a chat when standing near Droplet, Sproutling, or me. Press T to chat nearby and ESC to close chat or pause.";
             }
 
-            if (low.Contains("droplet") || low.Contains("creature") || low.Contains("command"))
+            if (low.Contains("sprout") || low.Contains("plant") || low.Contains("harvest") || low.Contains("droplet") || low.Contains("creature") || low.Contains("command"))
             {
-                return "Droplet is your water companion! He automatically waters dry planted plots, and when you walk up to him and chat (E or T), you can ask him to water the left side, water all plots, follow you, visit the chest, or take a rest.";
+                return "Both companions wait for your orders! Tell Droplet to water dry planted plots, and tell Sproutling to plant seeds or harvest ripe Sunberries straight into the wooden Storage Chest. Walk up to either one and press E or T to chat.";
             }
 
             if (low.Contains("chest") || low.Contains("crop") || low.Contains("farm") || low.Contains("sunberr"))
             {
-                return "Each plot goes through 5 stages: Empty -> Tilled (E) -> Planted (E) -> Watered (Droplet handles this!) -> Ripe golden Sunberries! Harvest them with E and drop them in the wooden Storage Chest on the right — store 6 to complete Phase 1.";
+                return "Each plot goes through 5 stages: Empty -> Tilled -> Planted -> Watered -> Ripe golden Sunberries! You can do it yourself with E, or command Sproutling to plant & harvest into the chest while Droplet handles watering.";
             }
 
             if (gm != null && gm.CarriedCrops > 0)
@@ -217,10 +219,10 @@ namespace Doodle.AI
 
             if (gm != null && gm.farmGrid != null && gm.farmGrid.CountPlotsInState(PlotState.Mature) > 0)
             {
-                return "Golden Sunberries have ripened in the garden! Walk up to them, press E to harvest, and carry them to the Storage Chest on the right.";
+                return "Golden Sunberries are ripe in the garden! Harvest them yourself with E, or walk over to Sproutling and tell him to harvest them straight into the Storage Chest.";
             }
 
-            return "Walk up to an empty or tilled plot and press E to till and plant Sunberries. Droplet will water them automatically — once they ripen, harvest and store 6 in the chest on the right!";
+            return "Walk up to Sproutling to order planting or harvesting, and tell Droplet to water dry planted plots! Both companions stay idle until you give them a command — store 6 Sunberries in the chest to complete Phase 1.";
         }
 
         private static string ShortenForBubble(string text)

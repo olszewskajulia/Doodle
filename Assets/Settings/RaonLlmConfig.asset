@@ -21,5 +21,5 @@ MonoBehaviour:
   temperature: 0.25
   presencePenalty: 1.2
   maxTokens: 180
-  enableAutonomousThoughts: 1
+  enableAutonomousThoughts: 0
   autonomousThinkIntervalSeconds: 24

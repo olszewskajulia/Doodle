@@ -43,11 +43,22 @@ namespace Doodle.Farm
             int count = GameManager.Instance.TakeAllCarriedCrops();
             if (count <= 0) return false;
 
+            DepositCount(count);
+            return true;
+        }
+
+        public void DepositFromCreature(int count)
+        {
+            if (GameManager.Instance == null || count <= 0) return;
+            DepositCount(count);
+        }
+
+        private void DepositCount(int count)
+        {
             GameManager.Instance.AddStoredCrops(count, transform.position);
             RefreshStoredPile(GameManager.Instance.StoredCrops);
             if (_lidRoutine != null) StopCoroutine(_lidRoutine);
             _lidRoutine = StartCoroutine(OpenLidPopRoutine());
-            return true;
         }
 
         public void RefreshStoredPile(int storedCount)

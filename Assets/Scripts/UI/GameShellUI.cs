@@ -332,14 +332,14 @@ namespace Doodle.UI
 
             if (creatureCountText != null)
             {
-                creatureCountText.text = $"Droplet watered: {_gm.CreatureWaterCount}";
+                creatureCountText.text = $"W:{_gm.CreatureWaterCount}  P:{_gm.CreaturePlantCount}  H:{_gm.CreatureHarvestCount}";
             }
 
             if (milestoneStatsText != null)
             {
                 milestoneStatsText.text =
                     $"Stored Sunberries: {_gm.StoredCrops}\n" +
-                    $"Watered by Droplet: {_gm.CreatureWaterCount}\n" +
+                    $"Droplet watered: {_gm.CreatureWaterCount}  •  Sproutling planted: {_gm.CreaturePlantCount}, harvested: {_gm.CreatureHarvestCount}\n" +
                     "Your clearing is a thriving cozy ecosystem!";
             }
 

@@ -9,9 +9,10 @@ using Doodle.Farm;
 namespace Doodle.AI
 {
     /// <summary>
-    /// Always-on KRAFTON Raon-1-nano LLM brain for Droplet (English-native for optimal model fluency).
-    /// Tracks live Energy, Mood, Bond, multi-turn conversation history, spontaneous autonomous
-    /// thoughts, and rich action execution.
+    /// Command-driven KRAFTON Raon-1-nano LLM brain for a CreatureWorker.
+    /// Waits patiently for the player's command (never performs farm work uninvited),
+    /// adapts its prompt & actions to Waterer (Droplet) vs PlanterHarvester (Sproutling),
+    /// and maintains a multi-turn conversation history with Energy, Mood, and Bond.
     /// </summary>
     [RequireComponent(typeof(CreatureWorker))]
     public class CreatureLlmBrain : MonoBehaviour, ITalkableNpc
@@ -19,7 +20,7 @@ namespace Doodle.AI
         [Header("Persona")]
         [TextArea(2, 5)]
         public string personalityPrompt =
-            "You are Droplet, a cheerful, curious water creature helping on a cozy sunlit farm. Speak warm, natural, playful English in 1-2 short sentences.";
+            "You are Droplet, a cheerful water creature helping on a cozy sunlit farm. Speak warm, natural, playful English in 1-2 short sentences.";
 
         [Header("References")]
         public CreatureSpeechBubble speechBubble;
@@ -30,33 +31,51 @@ namespace Doodle.AI
         [Range(0f, 100f)] public float bond = 35f;
 
         public string DisplayName => _worker != null ? _worker.creatureName : "Droplet";
-        public string RoleSubtitle => $"Water Companion • Energy {Mathf.RoundToInt(energy)}% • Mood: {CurrentMood} • Bond {Mathf.RoundToInt(bond)}%";
+        public string RoleSubtitle
+        {
+            get
+            {
+                string roleTag = _worker != null && _worker.role == CreatureRole.PlanterHarvester
+                    ? "Planter & Harvester"
+                    : "Water Companion";
+                return $"{roleTag} • Energy {Mathf.RoundToInt(energy)}% • Mood: {CurrentMood} • Bond {Mathf.RoundToInt(bond)}%";
+            }
+        }
         public Transform TalkTransform => transform;
         public float TalkRange => talkRange;
         public bool IsThinking { get; private set; }
-        public string CurrentMood => energy < 28f ? "Sleepy" : (_worker != null && _worker.State == CreatureState.Watering ? "Focused" : (bond >= 60f ? "Delighted" : "Cheerful"));
-        public string[] QuickPrompts => new[] { "Water all dry plots!", "Follow me around!", "How are you feeling?", "Take a little rest" };
+        public string CurrentMood => energy < 28f ? "Sleepy" : (IsWorking ? "Focused" : (bond >= 60f ? "Delighted" : "Ready"));
+
+        public string[] QuickPrompts => _worker != null && _worker.role == CreatureRole.PlanterHarvester
+            ? new[] { "Plant all tilled plots!", "Harvest all ripe crops!", "Harvest and plant everything!" }
+            : new[] { "Water all dry plots!", "Follow me around!", "How are you feeling?" };
+
         public IReadOnlyList<ChatLogEntry> History => _history;
 
         public string LastAction { get; private set; } = "idle";
         public string LastSpeech { get; private set; } = string.Empty;
         public bool LastResponseFromLlm { get; private set; }
 
+        private bool IsWorking => _worker != null && (
+            _worker.State == CreatureState.Watering ||
+            _worker.State == CreatureState.Planting ||
+            _worker.State == CreatureState.Harvesting ||
+            _worker.State == CreatureState.DeliveringToChest ||
+            _worker.State == CreatureState.MovingToPlot);
+
         private CreatureWorker _worker;
         private readonly List<RaonChatMessage> _memory = new List<RaonChatMessage>();
         private readonly List<ChatLogEntry> _history = new List<ChatLogEntry>();
         private const int MaxMemoryTurns = 8;
-        private float _nextAutonomousThinkTime;
 
         private void Awake()
         {
             _worker = GetComponent<CreatureWorker>();
-            _nextAutonomousThinkTime = Time.time + 12f;
-            _history.Add(new ChatLogEntry(
-                DisplayName,
-                "Splash! I'm Droplet! Chat with me anytime or tell me which crops you'd like me to water!",
-                isPlayer: false,
-                fromLlm: false));
+            string greeting = _worker != null && _worker.role == CreatureRole.PlanterHarvester
+                ? $"Rustle! I'm {DisplayName}! I wait for your orders — tell me when to plant seeds or harvest ripe Sunberries into the chest!"
+                : $"Splash! I'm {DisplayName}! I'm waiting for your command — tell me whenever you want me to water dry plots!";
+
+            _history.Add(new ChatLogEntry(DisplayName, greeting, isPlayer: false, fromLlm: false));
         }
 
         private void Update()
@@ -65,25 +84,13 @@ namespace Doodle.AI
             var gm = GameManager.Instance;
             if (gm == null || gm.State != GameState.Playing) return;
 
-            if (_worker.State == CreatureState.Watering || _worker.State == CreatureState.MovingToPlot)
+            if (IsWorking)
             {
-                energy = Mathf.Clamp(energy - dt * 1.4f, 5f, 100f);
+                energy = Mathf.Clamp(energy - dt * 1.3f, 5f, 100f);
             }
             else if (_worker.State == CreatureState.Resting || _worker.State == CreatureState.Idle)
             {
                 energy = Mathf.Clamp(energy + dt * 4.5f, 5f, 100f);
-            }
-
-            if (gm.IsChatOpen) return;
-            if (gm.raonClient == null || !gm.raonClient.LlmEnabled || !gm.raonClient.IsOnline) return;
-            if (gm.raonClient.config != null && !gm.raonClient.config.enableAutonomousThoughts) return;
-            if (IsThinking || gm.raonClient.IsRequestInFlight) return;
-
-            if (Time.time >= _nextAutonomousThinkTime)
-            {
-                float interval = gm.raonClient.config != null ? gm.raonClient.config.autonomousThinkIntervalSeconds : 24f;
-                _nextAutonomousThinkTime = Time.time + interval + Random.Range(0f, 5f);
-                _ = ThinkAutonomouslyAsync();
             }
         }
 
@@ -108,7 +115,7 @@ namespace Doodle.AI
         {
             if (string.IsNullOrWhiteSpace(playerMessage))
             {
-                return new RaonDecision { fromLlm = false, action = "idle", plotX = -1, plotY = -1, speech = "Splash?" };
+                return new RaonDecision { fromLlm = false, action = "idle", plotX = -1, plotY = -1, speech = "Ready for orders!" };
             }
 
             _history.Add(new ChatLogEntry("You", playerMessage.Trim(), isPlayer: true, fromLlm: false));
@@ -124,14 +131,14 @@ namespace Doodle.AI
 
                 if (gm != null && gm.raonClient != null && gm.raonClient.LlmEnabled)
                 {
-                    var messages = BuildPromptMessages(playerMessage, isAutonomous: false);
+                    var messages = BuildPromptMessages(playerMessage);
                     llmDecision = await gm.raonClient.RequestCreatureDecisionAsync(messages);
                 }
 
                 RaonDecision finalDecision = llmDecision ?? EvaluateOfflineFallback(playerMessage);
                 RecordMemory(playerMessage, finalDecision.speech);
                 _history.Add(new ChatLogEntry(DisplayName, finalDecision.speech, isPlayer: false, fromLlm: finalDecision.fromLlm, actionTag: finalDecision.action));
-                TrimHistory();
+                while (_history.Count > 40) _history.RemoveAt(0);
 
                 ApplyDecision(finalDecision);
                 return finalDecision;
@@ -142,62 +149,57 @@ namespace Doodle.AI
             }
         }
 
-        public async Task ThinkAutonomouslyAsync()
+        private List<RaonChatMessage> BuildPromptMessages(string userText)
         {
-            var gm = GameManager.Instance;
-            if (gm == null || gm.raonClient == null || !gm.raonClient.IsOnline) return;
-            if (_worker.State == CreatureState.Watering || _worker.State == CreatureState.FollowingPlayer || _worker.State == CreatureState.Listening) return;
-
-            IsThinking = true;
-            try
-            {
-                var messages = BuildPromptMessages(
-                    "Look at the current farm state and your energy. Decide what you want to do next and share a short cozy thought.",
-                    isAutonomous: true);
-                RaonDecision? llmDecision = await gm.raonClient.RequestCreatureDecisionAsync(messages);
-                if (llmDecision.HasValue)
-                {
-                    ApplyDecision(llmDecision.Value);
-                }
-            }
-            finally
-            {
-                IsThinking = false;
-            }
-        }
-
-        private List<RaonChatMessage> BuildPromptMessages(string userText, bool isAutonomous)
-        {
+            bool isPlanter = _worker != null && _worker.role == CreatureRole.PlanterHarvester;
             var list = new List<RaonChatMessage>(MaxMemoryTurns * 2 + 5);
             var sys = new StringBuilder();
             sys.AppendLine(personalityPrompt);
+            sys.AppendLine("You ONLY perform farm tasks when the player explicitly asks you to.");
             sys.AppendLine("ALWAYS respond with ONLY a valid JSON object and nothing else:");
-            sys.AppendLine("{\"action\":\"water_nearest|water_all|water_plot|follow_player|goto_chest|goto_guide|rest|celebrate|idle\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Short cozy English reply under 100 chars\"}");
-            sys.AppendLine("Available actions:");
-            sys.AppendLine("- water_nearest: water the nearest dry planted plot");
-            sys.AppendLine("- water_all: water every dry planted plot one by one");
-            sys.AppendLine("- water_plot: water a specific plot (plotX: 0..3 left-to-right, plotY: 0..2 bottom-to-top)");
-            sys.AppendLine("- follow_player: happily follow the farmer around");
-            sys.AppendLine("- goto_chest: run over to the storage chest");
-            sys.AppendLine("- goto_guide: hop over to greet Guide Rowan");
-            sys.AppendLine("- rest: take a quick nap to recover energy");
-            sys.AppendLine("- celebrate: hop with joy and sparkles");
-            sys.AppendLine("- idle: friendly conversation without changing task");
-            list.Add(new RaonChatMessage("system", sys.ToString()));
 
-            list.Add(new RaonChatMessage("user", "[STATE: energy=90%, mood=Cheerful, dry_planted=2 [(0,0),(1,0)]]\n[PLAYER] Please water the left side!"));
-            list.Add(new RaonChatMessage("assistant", "{\"action\":\"water_plot\",\"plotX\":0,\"plotY\":0,\"speech\":\"Splash! Running straight to water the left plot!\"}"));
-            list.Add(new RaonChatMessage("user", "[STATE: energy=85%, mood=Cheerful, dry_planted=0, ripe=2]\n[PLAYER] How are you feeling today?"));
-            list.Add(new RaonChatMessage("assistant", "{\"action\":\"idle\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Feeling bubbly and bright! Look, two golden Sunberries are ready to pick!\"}"));
+            if (isPlanter)
+            {
+                sys.AppendLine("{\"action\":\"plant_nearest|plant_all|plant_plot|harvest_nearest|harvest_all|tend_all|follow_player|goto_chest|goto_guide|rest|celebrate|idle\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Short cozy English reply under 100 chars\"}");
+                sys.AppendLine("Your specialty is PLANTING seeds and HARVESTING ripe Sunberries (and delivering them to the chest). You cannot water — remind the player that Droplet waters plots.");
+                sys.AppendLine("Available actions:");
+                sys.AppendLine("- plant_nearest: plant Sunberry seeds in the nearest tilled or empty plot");
+                sys.AppendLine("- plant_all: plant Sunberry seeds across all tilled/empty plots");
+                sys.AppendLine("- plant_plot: plant a specific plot (plotX: 0..3 left-to-right, plotY: 0..2 bottom-to-top)");
+                sys.AppendLine("- harvest_nearest: harvest the nearest ripe Sunberry and carry it to the chest");
+                sys.AppendLine("- harvest_all: harvest every ripe Sunberry and deliver them all to the chest");
+                sys.AppendLine("- tend_all: harvest all ripe Sunberries first, then plant tilled plots");
+                sys.AppendLine("- follow_player, goto_chest, goto_guide, rest, celebrate, idle");
+                list.Add(new RaonChatMessage("system", sys.ToString()));
+
+                list.Add(new RaonChatMessage("user", "[STATE: energy=95%, tilled=2, ripe=2, dry_planted=1]\n[PLAYER] Please harvest the ripe Sunberries!"));
+                list.Add(new RaonChatMessage("assistant", "{\"action\":\"harvest_all\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Rustle! Harvesting all ripe Sunberries and carrying them to the chest!\"}"));
+                list.Add(new RaonChatMessage("user", "[STATE: energy=90%, tilled=2, ripe=0, empty=4]\n[PLAYER] Sow seeds on the tilled plots!"));
+                list.Add(new RaonChatMessage("assistant", "{\"action\":\"plant_all\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"On it! Planting fresh Sunberry seeds right now!\"}"));
+            }
+            else
+            {
+                sys.AppendLine("{\"action\":\"water_nearest|water_all|water_plot|follow_player|goto_chest|goto_guide|rest|celebrate|idle\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Short cozy English reply under 100 chars\"}");
+                sys.AppendLine("Your specialty is WATERING dry planted plots. You cannot plant or harvest — remind the player that Sproutling plants and harvests crops.");
+                sys.AppendLine("Available actions:");
+                sys.AppendLine("- water_nearest: water the nearest dry planted plot");
+                sys.AppendLine("- water_all: water every dry planted plot one by one");
+                sys.AppendLine("- water_plot: water a specific plot (plotX: 0..3 left-to-right, plotY: 0..2 bottom-to-top)");
+                sys.AppendLine("- follow_player, goto_chest, goto_guide, rest, celebrate, idle");
+                list.Add(new RaonChatMessage("system", sys.ToString()));
+
+                list.Add(new RaonChatMessage("user", "[STATE: energy=90%, mood=Ready, dry_planted=2 [(0,0),(1,0)]]\n[PLAYER] Please water the left side!"));
+                list.Add(new RaonChatMessage("assistant", "{\"action\":\"water_plot\",\"plotX\":0,\"plotY\":0,\"speech\":\"Splash! Running straight to water the left plot!\"}"));
+                list.Add(new RaonChatMessage("user", "[STATE: energy=85%, mood=Ready, dry_planted=0, ripe=2]\n[PLAYER] How are you feeling today?"));
+                list.Add(new RaonChatMessage("assistant", "{\"action\":\"idle\",\"plotX\":-1,\"plotY\":-1,\"speech\":\"Feeling bubbly and ready! Just say the word whenever plots need water!\"}"));
+            }
 
             for (int i = 0; i < _memory.Count; i++)
             {
                 list.Add(_memory[i]);
             }
 
-            string stateSnapshot = BuildFarmSnapshot();
-            string prefix = isAutonomous ? "[AUTONOMOUS] " : "[PLAYER] ";
-            list.Add(new RaonChatMessage("user", $"{stateSnapshot}\n{prefix}{userText}"));
+            list.Add(new RaonChatMessage("user", $"{BuildFarmSnapshot()}\n[PLAYER] {userText}"));
             return list;
         }
 
@@ -206,27 +208,24 @@ namespace Doodle.AI
             var gm = GameManager.Instance;
             if (gm == null || gm.farmGrid == null) return "[STATE: unknown]";
 
-            int dryCount = 0;
-            int matureCount = 0;
+            int empty = 0, tilled = 0, dryCount = 0, matureCount = 0;
             var dryCoords = new List<string>();
             foreach (var p in gm.farmGrid.plots)
             {
                 if (p == null) continue;
-                if (p.NeedsWatering)
+                if (p.State == PlotState.Empty) empty++;
+                else if (p.State == PlotState.Tilled) tilled++;
+                else if (p.NeedsWatering)
                 {
                     dryCount++;
                     if (dryCoords.Count < 4) dryCoords.Add($"({p.gridX},{p.gridY})");
                 }
-                else if (p.State == PlotState.Mature)
-                {
-                    matureCount++;
-                }
+                else if (p.State == PlotState.Mature) matureCount++;
             }
 
             var sb = new StringBuilder();
             sb.Append($"[STATE: energy={Mathf.RoundToInt(energy)}%, mood={CurrentMood}, bond={Mathf.RoundToInt(bond)}%, ");
-            sb.Append($"chest={gm.StoredCrops}/{gm.goalCrops}, basket={gm.CarriedCrops}, ");
-            sb.Append($"dry_planted={dryCount}");
+            sb.Append($"chest={gm.StoredCrops}/{gm.goalCrops}, empty={empty}, tilled={tilled}, dry_planted={dryCount}");
             if (dryCoords.Count > 0) sb.Append(" [" + string.Join(",", dryCoords) + "]");
             sb.Append($", ripe={matureCount}]");
             return sb.ToString();
@@ -249,6 +248,25 @@ namespace Doodle.AI
                     break;
                 case "water_nearest":
                     _worker.OrderWaterNearest();
+                    break;
+                case "plant_plot":
+                    if (!_worker.OrderPlantPlot(decision.plotX, decision.plotY))
+                        _worker.OrderPlantNearest();
+                    break;
+                case "plant_all":
+                    _worker.OrderPlantAll();
+                    break;
+                case "plant_nearest":
+                    _worker.OrderPlantNearest();
+                    break;
+                case "harvest_all":
+                    _worker.OrderHarvestAll();
+                    break;
+                case "harvest_nearest":
+                    _worker.OrderHarvestNearest();
+                    break;
+                case "tend_all":
+                    _worker.OrderTendAll();
                     break;
                 case "follow_player":
                     _worker.OrderFollowPlayer(18f);
@@ -277,62 +295,60 @@ namespace Doodle.AI
         private RaonDecision EvaluateOfflineFallback(string msg)
         {
             string low = msg.ToLowerInvariant();
+            bool isPlanter = _worker != null && _worker.role == CreatureRole.PlanterHarvester;
 
-            if (low.Contains("all") && (low.Contains("water") || low.Contains("plot")))
+            if (isPlanter)
             {
-                return new RaonDecision { fromLlm = false, action = "water_all", plotX = -1, plotY = -1, speech = "Splash! I'll water every dry plot in the garden!" };
-            }
+                if ((low.Contains("harvest") || low.Contains("pick")) && (low.Contains("plant") || low.Contains("sow")))
+                    return new RaonDecision { fromLlm = false, action = "tend_all", plotX = -1, plotY = -1, speech = "Rustle! I'll harvest ripe Sunberries and plant fresh seeds!" };
 
-            if (low.Contains("water") || low.Contains("work") || low.Contains("plot"))
-            {
-                int targetX = -1;
-                int targetY = -1;
-                if (low.Contains("left")) { targetX = 0; targetY = 0; }
-                else if (low.Contains("right")) { targetX = 3; targetY = 0; }
-
-                bool hasDry = GameManager.Instance != null && GameManager.Instance.farmGrid != null &&
-                              GameManager.Instance.farmGrid.CountPlotsInState(PlotState.Planted) > 0;
-                if (!hasDry)
+                if (low.Contains("harvest") || low.Contains("pick") || low.Contains("collect") || low.Contains("ripe"))
                 {
-                    return new RaonDecision { fromLlm = false, action = "celebrate", plotX = -1, plotY = -1, speech = "All planted plots are already nice and wet! Plant more and I'll splash them!" };
+                    string act = low.Contains("all") ? "harvest_all" : "harvest_nearest";
+                    return new RaonDecision { fromLlm = false, action = act, plotX = -1, plotY = -1, speech = "Rustle! Harvesting ripe Sunberries for the Storage Chest!" };
                 }
 
-                return new RaonDecision
+                if (low.Contains("plant") || low.Contains("sow") || low.Contains("seed"))
                 {
-                    fromLlm = false,
-                    action = targetX >= 0 ? "water_plot" : "water_nearest",
-                    plotX = targetX,
-                    plotY = targetY,
-                    speech = targetX == 0 ? "Zooming over to water the left side!" :
-                             targetX == 3 ? "Heading over to the right side!" :
-                                            "Splash! On my way to water the crops!"
-                };
+                    string act = low.Contains("all") ? "plant_all" : "plant_nearest";
+                    return new RaonDecision { fromLlm = false, action = act, plotX = -1, plotY = -1, speech = "On it! Sowing fresh Sunberry seeds in the garden!" };
+                }
+
+                if (low.Contains("water"))
+                    return new RaonDecision { fromLlm = false, action = "idle", plotX = -1, plotY = -1, speech = "Watering is Droplet's job! Ask me to plant seeds or harvest Sunberries!" };
+            }
+            else
+            {
+                if (low.Contains("all") && low.Contains("water"))
+                    return new RaonDecision { fromLlm = false, action = "water_all", plotX = -1, plotY = -1, speech = "Splash! I'll water every dry plot in the garden!" };
+
+                if (low.Contains("water") || low.Contains("plot"))
+                {
+                    int targetX = low.Contains("left") ? 0 : (low.Contains("right") ? 3 : -1);
+                    return new RaonDecision
+                    {
+                        fromLlm = false,
+                        action = targetX >= 0 ? "water_plot" : "water_nearest",
+                        plotX = targetX,
+                        plotY = targetX >= 0 ? 0 : -1,
+                        speech = targetX == 0 ? "Splash! Watering the left plot!" : "Splash! On my way to water dry crops!"
+                    };
+                }
+
+                if (low.Contains("plant") || low.Contains("sow") || low.Contains("harvest"))
+                    return new RaonDecision { fromLlm = false, action = "idle", plotX = -1, plotY = -1, speech = "Ask Sproutling for planting and harvesting — I'm your watering buddy!" };
             }
 
-            if (low.Contains("chest") || low.Contains("store"))
-            {
-                return new RaonDecision { fromLlm = false, action = "goto_chest", plotX = -1, plotY = -1, speech = "I'll show you the Storage Chest right over here!" };
-            }
-
-            if (low.Contains("rowan") || low.Contains("guide") || low.Contains("tutorial"))
-            {
-                return new RaonDecision { fromLlm = false, action = "goto_guide", plotX = -1, plotY = -1, speech = "Hopping over to say hi to Guide Rowan!" };
-            }
-
-            if (low.Contains("follow") || low.Contains("come") || low.Contains("with me"))
-            {
-                return new RaonDecision { fromLlm = false, action = "follow_player", plotX = -1, plotY = -1, speech = "Right behind you! Lead the way around the clearing!" };
-            }
-
-            if (low.Contains("rest") || low.Contains("sleep") || low.Contains("nap") || low.Contains("stop"))
-            {
-                return new RaonDecision { fromLlm = false, action = "rest", plotX = -1, plotY = -1, speech = "Phew! Taking a cozy little nap in the grass..." };
-            }
-
-            if (low.Contains("good") || low.Contains("great") || low.Contains("thank") || low.Contains("love") || low.Contains("celebrate"))
-            {
-                return new RaonDecision { fromLlm = false, action = "celebrate", plotX = -1, plotY = -1, speech = "Yay! Thank you! Farming with you is the best!" };
-            }
+            if (low.Contains("chest"))
+                return new RaonDecision { fromLlm = false, action = "goto_chest", plotX = -1, plotY = -1, speech = "Heading over to the Storage Chest!" };
+            if (low.Contains("rowan") || low.Contains("guide"))
+                return new RaonDecision { fromLlm = false, action = "goto_guide", plotX = -1, plotY = -1, speech = "Hopping over to visit Guide Rowan!" };
+            if (low.Contains("follow") || low.Contains("come"))
+                return new RaonDecision { fromLlm = false, action = "follow_player", plotX = -1, plotY = -1, speech = "Right behind you! Lead the way!" };
+            if (low.Contains("rest") || low.Contains("sleep") || low.Contains("stop"))
+                return new RaonDecision { fromLlm = false, action = "rest", plotX = -1, plotY = -1, speech = "Taking a cozy little break..." };
+            if (low.Contains("good") || low.Contains("thank") || low.Contains("celebrate"))
+                return new RaonDecision { fromLlm = false, action = "celebrate", plotX = -1, plotY = -1, speech = "Yay! Always happy to help!" };
 
             return new RaonDecision
             {
@@ -340,7 +356,9 @@ namespace Doodle.AI
                 action = "idle",
                 plotX = -1,
                 plotY = -1,
-                speech = $"Splash! Energy is at {Mathf.RoundToInt(energy)}% and I'm feeling {CurrentMood.ToLowerInvariant()}. How can I help?"
+                speech = isPlanter
+                    ? "Rustle! Waiting for your command — ask me to plant or harvest!"
+                    : "Splash! Waiting for your command — ask me to water any dry plots!"
             };
         }
 
@@ -351,14 +369,6 @@ namespace Doodle.AI
             while (_memory.Count > MaxMemoryTurns * 2)
             {
                 _memory.RemoveAt(0);
-            }
-        }
-
-        private void TrimHistory()
-        {
-            while (_history.Count > 40)
-            {
-                _history.RemoveAt(0);
             }
         }
     }
