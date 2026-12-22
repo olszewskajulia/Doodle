@@ -36,7 +36,7 @@ namespace Doodle.Characters
 
         private void Update()
         {
-            if (GameManager.Instance == null || GameManager.Instance.State != GameState.Playing)
+            if (GameManager.Instance == null || GameManager.Instance.State != GameState.Playing || GameManager.Instance.IsChatOpen)
             {
                 if (motion != null) motion.TickMotion(0f, 0f, Time.deltaTime);
                 ClearHighlights();
@@ -240,6 +240,14 @@ namespace Doodle.Characters
                 Ray ray = Camera.main.ScreenPointToRay(mouse.position.ReadValue());
                 if (Physics.Raycast(ray, out RaycastHit hit, 60f))
                 {
+                    var clickedCreature = hit.collider.GetComponentInParent<CreatureWorker>();
+                    if (clickedCreature != null)
+                    {
+                        FacePoint(clickedCreature.transform.position);
+                        GameManager.Instance.OpenCreatureChat(clickedCreature);
+                        return;
+                    }
+
                     var clickedChest = hit.collider.GetComponentInParent<StorageChest>();
                     if (clickedChest != null && clickedChest.IsInRange(transform.position))
                     {

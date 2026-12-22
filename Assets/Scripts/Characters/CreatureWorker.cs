@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.AI;
+using Doodle.AI;
 using Doodle.Core;
 using Doodle.Farm;
 
@@ -11,11 +12,14 @@ namespace Doodle.Characters
         MovingToPlot,
         Watering,
         Celebrating,
-        Wandering
+        Wandering,
+        FollowingPlayer,
+        Resting
     }
 
     /// <summary>
-    /// Autonomous watering creature ("Kroplik") using NavMeshAgent and FarmTaskBoard reservation.
+    /// Autonomous watering creature ("Kroplik") using NavMeshAgent and FarmTaskBoard reservation,
+    /// extended to execute high-level commands from CreatureLlmBrain (KRAFTON Raon).
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public class CreatureWorker : MonoBehaviour
@@ -26,12 +30,13 @@ namespace Doodle.Characters
         [Header("Work Tuning")]
         public float searchInterval = 0.6f;
         public float wateringDuration = 1.25f;
-        public float celebrateDuration = 0.75f;
+        public float celebrateDuration = 0.95f;
         public float wanderRadius = 5.5f;
         public Vector3 homePosition;
 
         [Header("Visuals & Status Icons")]
         public ProceduralMotion motion;
+        public CreatureLlmBrain brain;
         public Transform statusIconRoot;
         public GameObject dropletIcon;
         public GameObject heartIcon;
@@ -44,11 +49,13 @@ namespace Doodle.Characters
         private float _stateTimer;
         private float _searchTimer;
         private float _waterSplashTick;
+        private float _followRepathTimer;
         private float _lastYaw;
 
         private void Awake()
         {
             _agent = GetComponent<NavMeshAgent>();
+            if (brain == null) brain = GetComponent<CreatureLlmBrain>();
             if (homePosition == Vector3.zero)
             {
                 homePosition = transform.position;
@@ -65,9 +72,9 @@ namespace Doodle.Characters
         private void Update()
         {
             float dt = Time.deltaTime;
-            bool playing = GameManager.Instance == null || GameManager.Instance.State == GameState.Playing || GameManager.Instance.State == GameState.Title;
+            bool active = GameManager.Instance == null || GameManager.Instance.State == GameState.Playing || GameManager.Instance.State == GameState.Title;
 
-            if (!playing)
+            if (!active)
             {
                 if (_agent.isOnNavMesh) _agent.isStopped = true;
                 motion?.TickMotion(0f, 0f, dt);
@@ -75,7 +82,8 @@ namespace Doodle.Characters
                 return;
             }
 
-            if (_agent.isOnNavMesh && _agent.isStopped && State != CreatureState.Watering && State != CreatureState.Celebrating)
+            if (_agent.isOnNavMesh && _agent.isStopped &&
+                State != CreatureState.Watering && State != CreatureState.Celebrating && State != CreatureState.Resting)
             {
                 _agent.isStopped = false;
             }
@@ -97,6 +105,12 @@ namespace Doodle.Characters
                 case CreatureState.Wandering:
                     TickWandering(dt);
                     break;
+                case CreatureState.FollowingPlayer:
+                    TickFollowingPlayer(dt);
+                    break;
+                case CreatureState.Resting:
+                    TickResting(dt);
+                    break;
             }
 
             float speed = _agent.isOnNavMesh ? _agent.velocity.magnitude : 0f;
@@ -106,6 +120,93 @@ namespace Doodle.Characters
 
             motion?.TickMotion(speed, yawVel, dt);
             BillboardStatusIcon();
+        }
+
+        // --- High-level orders invoked by CreatureLlmBrain (KRAFTON Raon / offline fallback) ---
+
+        public bool OrderWaterNearest()
+        {
+            ReleaseCurrentTask();
+            return TryAcquireWateringJob();
+        }
+
+        public bool OrderWaterPlot(int gridX, int gridY)
+        {
+            var gm = GameManager.Instance;
+            if (gm == null || gm.farmGrid == null || !_agent.isOnNavMesh) return false;
+
+            ReleaseCurrentTask();
+
+            // Prefer exact coordinate if dry, otherwise pick closest dry plot to requested column/row
+            FarmPlot chosen = null;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < gm.farmGrid.plots.Count; i++)
+            {
+                var p = gm.farmGrid.plots[i];
+                if (p == null || !p.NeedsWatering || p.IsReserved) continue;
+
+                float dx = gridX >= 0 ? Mathf.Abs(p.gridX - gridX) : 0f;
+                float dy = gridY >= 0 ? Mathf.Abs(p.gridY - gridY) : 0f;
+                float score = dx * 2f + dy;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    chosen = p;
+                }
+            }
+
+            if (chosen != null && chosen.TryReserve(this))
+            {
+                ReservedPlot = chosen;
+                _agent.isStopped = false;
+                _agent.SetDestination(chosen.transform.position);
+                State = CreatureState.MovingToPlot;
+                UpdateStatusIcons();
+                motion?.TriggerActionPop(0.95f);
+                return true;
+            }
+
+            return false;
+        }
+
+        public void OrderFollowPlayer(float duration = 14f)
+        {
+            ReleaseCurrentTask();
+            State = CreatureState.FollowingPlayer;
+            _stateTimer = Mathf.Max(2f, duration);
+            _followRepathTimer = 0f;
+            if (_agent.isOnNavMesh) _agent.isStopped = false;
+            UpdateStatusIcons();
+            motion?.TriggerActionPop(1.05f);
+        }
+
+        public void OrderRest(float duration = 10f)
+        {
+            ReleaseCurrentTask();
+            State = CreatureState.Resting;
+            _stateTimer = Mathf.Max(2f, duration);
+            if (_agent.isOnNavMesh)
+            {
+                _agent.isStopped = true;
+                _agent.ResetPath();
+            }
+            UpdateStatusIcons();
+            motion?.TriggerActionPop(0.6f);
+        }
+
+        public void OrderCelebrate()
+        {
+            ReleaseCurrentTask();
+            State = CreatureState.Celebrating;
+            _stateTimer = celebrateDuration + 0.55f;
+            if (_agent.isOnNavMesh)
+            {
+                _agent.isStopped = true;
+                _agent.ResetPath();
+            }
+            UpdateStatusIcons();
+            motion?.TriggerActionPop(1.35f);
+            GameManager.Instance?.cozyVfx?.PlayHarvestBurst(transform.position + Vector3.up * 0.9f);
         }
 
         private void TickIdle(float dt)
@@ -138,6 +239,54 @@ namespace Doodle.Characters
             {
                 State = CreatureState.Idle;
                 _stateTimer = Random.Range(1.4f, 2.8f);
+                UpdateStatusIcons();
+            }
+        }
+
+        private void TickFollowingPlayer(float dt)
+        {
+            _stateTimer -= dt;
+            var player = GameManager.Instance != null ? GameManager.Instance.player : null;
+            if (_stateTimer <= 0f || player == null)
+            {
+                State = CreatureState.Idle;
+                _stateTimer = 0.5f;
+                UpdateStatusIcons();
+                return;
+            }
+
+            _followRepathTimer -= dt;
+            if (_followRepathTimer <= 0f && _agent.isOnNavMesh)
+            {
+                _followRepathTimer = 0.35f;
+                Vector3 toPlayer = player.transform.position - transform.position;
+                toPlayer.y = 0f;
+                if (toPlayer.magnitude > 2.15f)
+                {
+                    Vector3 target = player.transform.position - toPlayer.normalized * 1.75f;
+                    _agent.isStopped = false;
+                    _agent.SetDestination(target);
+                }
+                else
+                {
+                    _agent.isStopped = true;
+                    if (toPlayer.sqrMagnitude > 0.01f)
+                    {
+                        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(toPlayer.normalized), 8f * dt);
+                    }
+                }
+            }
+        }
+
+        private void TickResting(float dt)
+        {
+            _stateTimer -= dt;
+            if (_stateTimer <= 0f)
+            {
+                if (_agent.isOnNavMesh) _agent.isStopped = false;
+                State = CreatureState.Idle;
+                _stateTimer = 0.5f;
+                _searchTimer = 0.1f;
                 UpdateStatusIcons();
             }
         }
@@ -274,9 +423,9 @@ namespace Doodle.Characters
             if (dropletIcon != null)
                 dropletIcon.SetActive(State == CreatureState.MovingToPlot || State == CreatureState.Watering);
             if (heartIcon != null)
-                heartIcon.SetActive(State == CreatureState.Celebrating);
+                heartIcon.SetActive(State == CreatureState.Celebrating || State == CreatureState.FollowingPlayer);
             if (restIcon != null)
-                restIcon.SetActive(State == CreatureState.Idle || State == CreatureState.Wandering);
+                restIcon.SetActive(State == CreatureState.Idle || State == CreatureState.Wandering || State == CreatureState.Resting);
         }
 
         private void BillboardStatusIcon()

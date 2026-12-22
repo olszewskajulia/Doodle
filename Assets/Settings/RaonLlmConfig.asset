@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 41c095e1c0c78b9409c2831d52c87267, type: 3}
+  m_Name: RaonLlmConfig
+  m_EditorClassIdentifier: Assembly-CSharp::Doodle.AI.RaonLlmConfig
+  enableLlm: 1
+  endpointUrl: http://127.0.0.1:8080/v1/chat/completions
+  modelName: KRAFTON/Raon-1-nano-gguf:Q4_K_M
+  apiKey: 
+  requestTimeoutSeconds: 12
+  temperature: 0.65
+  maxTokens: 160
+  enableAutonomousThoughts: 1
+  autonomousThinkIntervalSeconds: 20

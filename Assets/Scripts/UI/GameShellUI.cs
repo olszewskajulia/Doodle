@@ -2,6 +2,8 @@ using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Doodle.AI;
+using Doodle.Characters;
 using Doodle.Core;
 
 namespace Doodle.UI
@@ -37,9 +39,22 @@ namespace Doodle.UI
         public Slider sfxSlider;
         public TextMeshProUGUI musicValueText;
         public TextMeshProUGUI sfxValueText;
+        public TMP_InputField raonUrlInput;
+        public TextMeshProUGUI raonStatusText;
+        public Button raonTestButton;
+        public Button raonLlamaPresetButton;
+        public Button raonOllamaPresetButton;
         public Button resumeButton;
         public Button pauseRestartButton;
         public Button quitButton;
+
+        [Header("Creature Raon Chat Bar")]
+        public GameObject chatPanel;
+        public TextMeshProUGUI chatTargetText;
+        public TextMeshProUGUI chatStatusBadge;
+        public TMP_InputField chatInputField;
+        public Button chatSendButton;
+        public Button chatCloseButton;
 
         [Header("Milestone Elements")]
         public RectTransform milestoneCard;
@@ -59,6 +74,7 @@ namespace Doodle.UI
             {
                 _gm.StateChanged -= OnGameStateChanged;
                 _gm.StatsChanged -= RefreshStats;
+                if (_gm.raonClient != null) _gm.raonClient.StatusChanged -= RefreshRaonStatus;
             }
 
             _gm = gm;
@@ -66,9 +82,13 @@ namespace Doodle.UI
 
             _gm.StateChanged += OnGameStateChanged;
             _gm.StatsChanged += RefreshStats;
+            if (_gm.raonClient != null) _gm.raonClient.StatusChanged += RefreshRaonStatus;
 
             WireButtons();
             WireSliders();
+            WireRaonControls();
+            RefreshRaonStatus();
+            CloseChat();
 
             if (transitionFade != null)
             {
@@ -83,6 +103,7 @@ namespace Doodle.UI
             {
                 _gm.StateChanged -= OnGameStateChanged;
                 _gm.StatsChanged -= RefreshStats;
+                if (_gm.raonClient != null) _gm.raonClient.StatusChanged -= RefreshRaonStatus;
             }
         }
 
@@ -120,6 +141,8 @@ namespace Doodle.UI
             if (pausePanel != null) pausePanel.SetActive(state == GameState.Paused);
             if (milestonePanel != null) milestonePanel.SetActive(state == GameState.Milestone);
             if (actionPromptBox != null && state != GameState.Playing) actionPromptBox.SetActive(false);
+            if (state != GameState.Playing) CloseChat();
+            if (state == GameState.Paused) RefreshRaonStatus();
 
             if (state == GameState.Milestone)
             {
@@ -205,6 +228,113 @@ namespace Doodle.UI
             {
                 milestoneRestartButton.onClick.RemoveAllListeners();
                 milestoneRestartButton.onClick.AddListener(() => _gm.RestartRun());
+            }
+        }
+
+        public void OpenChat(CreatureWorker creature)
+        {
+            if (chatPanel == null || creature == null) return;
+            chatPanel.SetActive(true);
+            if (chatTargetText != null)
+                chatTargetText.text = $"Rozmowa ze stworkiem: {creature.creatureName}";
+            RefreshRaonStatus();
+            if (chatInputField != null)
+            {
+                chatInputField.text = string.Empty;
+                chatInputField.ActivateInputField();
+                chatInputField.Select();
+            }
+        }
+
+        public void CloseChat()
+        {
+            if (chatPanel != null) chatPanel.SetActive(false);
+        }
+
+        public void RefreshRaonStatus()
+        {
+            if (_gm == null || _gm.raonClient == null) return;
+            var client = _gm.raonClient;
+            string status = client.StatusSummary;
+            Color badgeColor = client.IsOnline ? Palette.UiSuccess : Palette.UiAccent;
+
+            if (chatStatusBadge != null)
+            {
+                chatStatusBadge.text = status;
+                chatStatusBadge.color = badgeColor;
+            }
+            if (raonStatusText != null)
+            {
+                raonStatusText.text = $"Status: {status}";
+                raonStatusText.color = client.IsOnline ? Palette.UiSuccess : Palette.PlayerPrimary;
+            }
+            if (raonUrlInput != null && !raonUrlInput.isFocused)
+            {
+                raonUrlInput.SetTextWithoutNotify(client.EndpointUrl);
+            }
+        }
+
+        private void WireRaonControls()
+        {
+            if (chatSendButton != null)
+            {
+                chatSendButton.onClick.RemoveAllListeners();
+                chatSendButton.onClick.AddListener(SubmitChatInput);
+            }
+            if (chatCloseButton != null)
+            {
+                chatCloseButton.onClick.RemoveAllListeners();
+                chatCloseButton.onClick.AddListener(() => _gm?.CloseCreatureChat());
+            }
+            if (chatInputField != null)
+            {
+                chatInputField.onSubmit.RemoveAllListeners();
+                chatInputField.onSubmit.AddListener(_ => SubmitChatInput());
+            }
+            if (raonTestButton != null)
+            {
+                raonTestButton.onClick.RemoveAllListeners();
+                raonTestButton.onClick.AddListener(async () =>
+                {
+                    if (_gm?.raonClient == null) return;
+                    if (raonUrlInput != null)
+                    {
+                        _gm.raonClient.UpdateRuntimeSettings(raonUrlInput.text, _gm.raonClient.ModelName, true);
+                    }
+                    if (raonStatusText != null) raonStatusText.text = "Status: Łączenie z Raon...";
+                    await _gm.raonClient.CheckConnectionAsync();
+                    RefreshRaonStatus();
+                });
+            }
+            if (raonLlamaPresetButton != null)
+            {
+                raonLlamaPresetButton.onClick.RemoveAllListeners();
+                raonLlamaPresetButton.onClick.AddListener(() =>
+                {
+                    if (_gm?.raonClient == null) return;
+                    _gm.raonClient.UpdateRuntimeSettings(RaonLlmConfig.DefaultLlamaCppUrl, RaonLlmConfig.DefaultModelName, true);
+                    RefreshRaonStatus();
+                });
+            }
+            if (raonOllamaPresetButton != null)
+            {
+                raonOllamaPresetButton.onClick.RemoveAllListeners();
+                raonOllamaPresetButton.onClick.AddListener(() =>
+                {
+                    if (_gm?.raonClient == null) return;
+                    _gm.raonClient.UpdateRuntimeSettings(RaonLlmConfig.DefaultOllamaUrl, "hf.co/KRAFTON/Raon-1-nano-gguf:Q4_K_M", true);
+                    RefreshRaonStatus();
+                });
+            }
+        }
+
+        private void SubmitChatInput()
+        {
+            if (_gm == null || chatInputField == null) return;
+            string text = chatInputField.text;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                _gm.SendChatMessageToActiveCreature(text);
             }
         }
 

@@ -20,12 +20,24 @@ Pełny dokument projektowy znajduje się w [`docs/GDD.md`](docs/GDD.md).
 
 - **Polana 3D:** stylizowana, ciepła polana z customowym shaderem toon (URP), gradientowym niebem i post-processingiem.
 - **Siatka pól uprawnych (`FarmGrid` / `FarmPlot`):** cykl `Puste → Zaorane → Zasiane → Podlane → Dojrzałe`, czytelne etapy wzrostu roślin.
-- **Autonomiczny stworek wodny (`Kroplik` / `CreatureWorker`):** porusza się po `NavMeshSurface`, wyszukuje suche zasiane grządki przez system rezerwacji zadań (`FarmTaskBoard`), podlewa je z efektem kropelek, animuje się proceduralnie i wyświetla ikonę stanu nad głową.
+- **Autonomiczny stworek wodny (`Kroplik` i `Plusk` — `CreatureWorker` + `CreatureLlmBrain`):** porusza się po `NavMeshSurface`, wyszukuje suche zasiane grządki przez system rezerwacji zadań (`FarmTaskBoard`), podlewa je z efektem kropelek, animuje się proceduralnie, wyświetla ikonę stanu oraz dymki rozmów nad głową i obsługuje **hybrydowy mózg LLM KRAFTON Raon (`Raon-1-nano`)** z bezpiecznym fallbackiem offline.
 - **Skrzynia na plony (`StorageChest`):** magazynowanie zebranych plonów z animacją lotu plonu i postępem celu Fazy 1.
 - **Sterowanie:**
   - `WASD` / strzałki — poruszanie postacią
   - `E` / `Spacja` / Lewy przycisk myszy — interakcja z najbliższą grządką (oranie, siew, opcjonalne ręczne podlewanie, zbiór) lub złożenie plonów w skrzyni
-  - `Esc` — pauza i ustawienia audio (`MusicVol` / `SFXVol`)
+  - `T` lub **kliknięcie na stworka** — otwarcie czatu / wydawanie poleceń w języku naturalnym (np. *"podlej lewą stronę"*, *"chodź za mną"*, *"odpocznij"*, *"brawo!"*)
+  - `Esc` — zamknięcie czatu / pauza, głośność (`MusicVol` / `SFXVol`) oraz konfiguracja połączenia **Raon LLM**
+
+## Integracja LLM KRAFTON Raon (`Raon-1-nano`)
+
+Stworki łączą deterministyczną automatyzację farmy z opcjonalnym lokalnym lub zdalnym modelem **KRAFTON Raon-1-nano** (przez standardowe API OpenAI `/v1/chat/completions`, np. `llama-server`, Ollama lub LM Studio):
+
+- **Konfiguracja w projekcie:** `Assets/Settings/RaonLlmConfig.asset` (domyślnie `http://127.0.0.1:8080/v1/chat/completions`, model `KRAFTON/Raon-1-nano-gguf:Q4_K_M`) oraz ustawienia na żywo w menu `ESC → Pauza`.
+- **Szybkie uruchomienie lokalnego serwera:**
+  ```powershell
+  .\scripts\start-raon.ps1
+  ```
+- **Tryb offline:** jeśli serwer Raon nie działa, gra bezbłędnie przełącza się na lokalny parser intencji po polsku oraz deterministyczną maszynę stanów.
 
 ## Roadmapa
 

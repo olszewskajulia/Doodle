@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
+using Doodle.AI;
 using Doodle.Characters;
 using Doodle.Farm;
 using Doodle.Feedback;
@@ -33,8 +34,11 @@ namespace Doodle.Core
         public CozyVfx cozyVfx;
         public GameShellUI shellUI;
         public TitleCameraOrbit cameraOrbit;
+        public RaonLlmClient raonClient;
 
         public GameState State { get; private set; } = GameState.Title;
+        public CreatureWorker ActiveChatCreature { get; private set; }
+        public bool IsChatOpen => ActiveChatCreature != null;
         public int CarriedCrops { get; private set; }
         public int StoredCrops { get; private set; }
         public int HarvestedTotal { get; private set; }
@@ -104,6 +108,11 @@ namespace Doodle.Core
 
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {
+                if (IsChatOpen)
+                {
+                    CloseCreatureChat();
+                    return;
+                }
                 if (State == GameState.Playing)
                 {
                     SetPaused(true);
@@ -112,6 +121,60 @@ namespace Doodle.Core
                 {
                     SetPaused(false);
                 }
+                return;
+            }
+
+            if (State == GameState.Playing && !IsChatOpen && kb != null && kb.tKey.wasPressedThisFrame)
+            {
+                OpenNearestCreatureChat();
+            }
+        }
+
+        public void OpenNearestCreatureChat()
+        {
+            if (player == null) return;
+            var workers = FindObjectsByType<CreatureWorker>(FindObjectsSortMode.None);
+            CreatureWorker nearest = null;
+            float bestSqr = float.MaxValue;
+            for (int i = 0; i < workers.Length; i++)
+            {
+                float sqr = (workers[i].transform.position - player.transform.position).sqrMagnitude;
+                if (sqr < bestSqr)
+                {
+                    bestSqr = sqr;
+                    nearest = workers[i];
+                }
+            }
+            if (nearest != null)
+            {
+                OpenCreatureChat(nearest);
+            }
+        }
+
+        public void OpenCreatureChat(CreatureWorker creature)
+        {
+            if (State != GameState.Playing || creature == null) return;
+            ActiveChatCreature = creature;
+            cozyAudio?.PlayUiClick();
+            shellUI?.OpenChat(creature);
+        }
+
+        public void CloseCreatureChat()
+        {
+            if (ActiveChatCreature == null) return;
+            ActiveChatCreature = null;
+            shellUI?.CloseChat();
+        }
+
+        public async void SendChatMessageToActiveCreature(string message)
+        {
+            var target = ActiveChatCreature;
+            if (target == null || string.IsNullOrWhiteSpace(message)) return;
+            CloseCreatureChat();
+
+            if (target.brain != null)
+            {
+                await target.brain.HandlePlayerMessageAsync(message);
             }
         }
 
@@ -131,6 +194,7 @@ namespace Doodle.Core
         {
             if (paused && State == GameState.Playing)
             {
+                CloseCreatureChat();
                 Time.timeScale = 0f;
                 if (cozyAudio != null)
                 {
