@@ -20,24 +20,25 @@ Pełny dokument projektowy znajduje się w [`docs/GDD.md`](docs/GDD.md).
 
 - **Polana 3D:** stylizowana, ciepła polana z customowym shaderem toon (URP), gradientowym niebem i post-processingiem.
 - **Siatka pól uprawnych (`FarmGrid` / `FarmPlot`):** cykl `Puste → Zaorane → Zasiane → Podlane → Dojrzałe`, czytelne etapy wzrostu roślin.
-- **Autonomiczny stworek wodny (`Kroplik` i `Plusk` — `CreatureWorker` + `CreatureLlmBrain`):** porusza się po `NavMeshSurface`, wyszukuje suche zasiane grządki przez system rezerwacji zadań (`FarmTaskBoard`), podlewa je z efektem kropelek, animuje się proceduralnie, wyświetla ikonę stanu oraz dymki rozmów nad głową i obsługuje **hybrydowy mózg LLM KRAFTON Raon (`Raon-1-nano`)** z bezpiecznym fallbackiem offline.
+- **Autonomiczny stworek wodny (`Kroplik` — `CreatureWorker` + `CreatureLlmBrain`):** porusza się po `NavMeshSurface`, ma żywą energię, nastrój i więź z graczem, sam podlewa suche zasiane grządki, spontanicznie myśli w tle i wykonuje zaawansowane polecenia z rozmowy (`water_nearest`, `water_all`, `water_plot`, `follow_player`, `goto_chest`, `goto_guide`, `rest`, `celebrate`).
+- **Interaktywny NPC-Przewodnik (`Przewodnik Bartek` — `TutorialNpcBrain`):** stoi przy wejściu na polanę ze złotym znacznikiem samouczka — podejdź do niego i zadaj dowolne pytanie o sterowanie, uprawę, skrzynię lub polecenia dla Kroplika (zna Twój aktualny postęp w grze!).
 - **Skrzynia na plony (`StorageChest`):** magazynowanie zebranych plonów z animacją lotu plonu i postępem celu Fazy 1.
 - **Sterowanie:**
   - `WASD` / strzałki — poruszanie postacią
-  - `E` / `Spacja` / Lewy przycisk myszy — interakcja z najbliższą grządką (oranie, siew, opcjonalne ręczne podlewanie, zbiór) lub złożenie plonów w skrzyni
-  - `T` lub **kliknięcie na stworka** — otwarcie czatu / wydawanie poleceń w języku naturalnym (np. *"podlej lewą stronę"*, *"chodź za mną"*, *"odpocznij"*, *"brawo!"*)
-  - `Esc` — zamknięcie czatu / pauza, głośność (`MusicVol` / `SFXVol`) oraz konfiguracja połączenia **Raon LLM**
+  - `E` / `Spacja` / Lewy przycisk myszy — interakcja z grządką, złożenie plonów w skrzyni lub **rozmowa, gdy stoisz blisko Kroplika albo Przewodnika Bartka**
+  - `T` — otwarcie wieloturowego okna rozmowy, gdy stoisz blisko Kroplika lub Bartka
+  - `Esc` — zamknięcie czatu / pauza, głośność (`MusicVol` / `SFXVol`) oraz status wbudowanego **Raon LLM**
 
-## Integracja LLM KRAFTON Raon (`Raon-1-nano`)
+## Wbudowany LLM KRAFTON Raon (`Raon-1-nano`)
 
-Stworki łączą deterministyczną automatyzację farmy z opcjonalnym lokalnym lub zdalnym modelem **KRAFTON Raon-1-nano** (przez standardowe API OpenAI `/v1/chat/completions`, np. `llama-server`, Ollama lub LM Studio):
+Gra uruchamia **wbudowany** lokalny serwer `llama-server` (z gałęzi `krafton-ai/llama.cpp:raon-1-nano`) oraz model `KRAFTON/Raon-1-nano-gguf` bezpośrednio z `Assets/StreamingAssets/Raon/` (`EmbeddedRaonHost`) — gracz nie musi instalować żadnych zewnętrznych programów ani Ollamy!
 
-- **Konfiguracja w projekcie:** `Assets/Settings/RaonLlmConfig.asset` (domyślnie `http://127.0.0.1:8080/v1/chat/completions`, model `KRAFTON/Raon-1-nano-gguf:Q4_K_M`) oraz ustawienia na żywo w menu `ESC → Pauza`.
-- **Szybkie uruchomienie lokalnego serwera:**
+- **Automatyczny start i zamykanie:** `EmbeddedRaonHost` startuje w tle na porcie `18080` przy uruchomieniu gry i czysto zamyka proces po wyjściu.
+- **Świeży klon z GitHuba:** plik wagi GGUF (~2 GB) i binaria `llama-server` są wykluczone w `.gitignore` — aby pobrać/zbudować paczkę `StreamingAssets/Raon/` na nowym komputerze, uruchom raz:
   ```powershell
-  .\scripts\start-raon.ps1
+  .\scripts\install-embedded-raon.ps1
   ```
-- **Tryb offline:** jeśli serwer Raon nie działa, gra bezbłędnie przełącza się na lokalny parser intencji po polsku oraz deterministyczną maszynę stanów.
+- **Tryb awaryjny:** dopóki model się ładuje (lub na komputerze bez paczki `StreamingAssets/Raon/`), gra działa bezbłędnie w trybie lokalnego fallbacku po polsku.
 
 ## Roadmapa
 

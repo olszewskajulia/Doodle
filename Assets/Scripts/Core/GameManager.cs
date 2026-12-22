@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -30,6 +31,8 @@ namespace Doodle.Core
         public FarmTaskBoard taskBoard;
         public StorageChest storageChest;
         public PlayerController player;
+        public CreatureWorker mainCreature;
+        public TutorialNpcBrain tutorialNpc;
         public CozyAudio cozyAudio;
         public CozyVfx cozyVfx;
         public GameShellUI shellUI;
@@ -37,8 +40,8 @@ namespace Doodle.Core
         public RaonLlmClient raonClient;
 
         public GameState State { get; private set; } = GameState.Title;
-        public CreatureWorker ActiveChatCreature { get; private set; }
-        public bool IsChatOpen => ActiveChatCreature != null;
+        public ITalkableNpc ActiveTalkTarget { get; private set; }
+        public bool IsChatOpen => ActiveTalkTarget != null;
         public int CarriedCrops { get; private set; }
         public int StoredCrops { get; private set; }
         public int HarvestedTotal { get; private set; }
@@ -56,6 +59,7 @@ namespace Doodle.Core
             Instance = this;
             Time.timeScale = 1f;
             State = GameState.Title;
+            ActiveTalkTarget = null;
             CarriedCrops = 0;
             StoredCrops = 0;
             HarvestedTotal = 0;
@@ -67,15 +71,8 @@ namespace Doodle.Core
 
         private void Start()
         {
-            if (cozyAudio != null)
-            {
-                cozyAudio.SetPausedDucking(false);
-            }
-
-            if (cameraOrbit != null)
-            {
-                cameraOrbit.ApplyState(State);
-            }
+            cozyAudio?.SetPausedDucking(false);
+            cameraOrbit?.ApplyState(State);
 
             if (shellUI != null)
             {
@@ -110,7 +107,7 @@ namespace Doodle.Core
             {
                 if (IsChatOpen)
                 {
-                    CloseCreatureChat();
+                    CloseConversation();
                     return;
                 }
                 if (State == GameState.Playing)
@@ -124,57 +121,77 @@ namespace Doodle.Core
                 return;
             }
 
+            // Proximity-based conversation: press T when near Kroplik or Guide Bartek!
             if (State == GameState.Playing && !IsChatOpen && kb != null && kb.tKey.wasPressedThisFrame)
             {
-                OpenNearestCreatureChat();
-            }
-        }
-
-        public void OpenNearestCreatureChat()
-        {
-            if (player == null) return;
-            var workers = FindObjectsByType<CreatureWorker>(FindObjectsSortMode.None);
-            CreatureWorker nearest = null;
-            float bestSqr = float.MaxValue;
-            for (int i = 0; i < workers.Length; i++)
-            {
-                float sqr = (workers[i].transform.position - player.transform.position).sqrMagnitude;
-                if (sqr < bestSqr)
+                ITalkableNpc nearby = FindTalkableInRange(player != null ? player.transform.position : Vector3.zero, requireInRange: true);
+                if (nearby != null)
                 {
-                    bestSqr = sqr;
-                    nearest = workers[i];
+                    OpenConversation(nearby);
+                }
+                else if (player != null)
+                {
+                    cozyVfx?.SpawnFloatingText("Podejdź bliżej do Kroplika lub Bartka!", player.transform.position + Vector3.up * 1.6f, Palette.UiAccent);
                 }
             }
-            if (nearest != null)
+        }
+
+        public ITalkableNpc FindTalkableInRange(Vector3 fromPos, bool requireInRange)
+        {
+            ITalkableNpc best = null;
+            float bestDist = float.MaxValue;
+
+            void Consider(ITalkableNpc npc)
             {
-                OpenCreatureChat(nearest);
+                if (npc == null || npc.TalkTransform == null) return;
+                Vector3 delta = npc.TalkTransform.position - fromPos;
+                delta.y = 0f;
+                float dist = delta.magnitude;
+                if (requireInRange && dist > npc.TalkRange) return;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = npc;
+                }
             }
+
+            if (mainCreature != null && mainCreature.brain != null) Consider(mainCreature.brain);
+            if (tutorialNpc != null) Consider(tutorialNpc);
+            return best;
         }
 
-        public void OpenCreatureChat(CreatureWorker creature)
+        public void OpenConversation(ITalkableNpc target)
         {
-            if (State != GameState.Playing || creature == null) return;
-            ActiveChatCreature = creature;
-            cozyAudio?.PlayUiClick();
-            shellUI?.OpenChat(creature);
-        }
-
-        public void CloseCreatureChat()
-        {
-            if (ActiveChatCreature == null) return;
-            ActiveChatCreature = null;
-            shellUI?.CloseChat();
-        }
-
-        public async void SendChatMessageToActiveCreature(string message)
-        {
-            var target = ActiveChatCreature;
-            if (target == null || string.IsNullOrWhiteSpace(message)) return;
-            CloseCreatureChat();
-
-            if (target.brain != null)
+            if (State != GameState.Playing || target == null) return;
+            if (ActiveTalkTarget != null && ActiveTalkTarget != target)
             {
-                await target.brain.HandlePlayerMessageAsync(message);
+                ActiveTalkTarget.OnConversationEnded();
+            }
+
+            ActiveTalkTarget = target;
+            target.OnConversationStarted(player != null ? player.transform : null);
+            cozyAudio?.PlayUiClick();
+            shellUI?.OpenConversationPanel(target);
+        }
+
+        public void CloseConversation()
+        {
+            if (ActiveTalkTarget == null) return;
+            ActiveTalkTarget.OnConversationEnded();
+            ActiveTalkTarget = null;
+            shellUI?.CloseConversationPanel();
+        }
+
+        public async Task SendMessageInActiveConversationAsync(string message)
+        {
+            var target = ActiveTalkTarget;
+            if (target == null || string.IsNullOrWhiteSpace(message)) return;
+
+            shellUI?.RefreshConversationLog(target, isThinking: true);
+            await target.SendPlayerMessageAsync(message);
+            if (ActiveTalkTarget == target)
+            {
+                shellUI?.RefreshConversationLog(target, isThinking: false);
             }
         }
 
@@ -182,11 +199,8 @@ namespace Doodle.Core
         {
             if (State == GameState.Playing) return;
             Time.timeScale = 1f;
-            if (cozyAudio != null)
-            {
-                cozyAudio.PlayUiClick();
-                cozyAudio.SetPausedDucking(false);
-            }
+            cozyAudio?.PlayUiClick();
+            cozyAudio?.SetPausedDucking(false);
             SetState(GameState.Playing);
         }
 
@@ -194,23 +208,17 @@ namespace Doodle.Core
         {
             if (paused && State == GameState.Playing)
             {
-                CloseCreatureChat();
+                CloseConversation();
                 Time.timeScale = 0f;
-                if (cozyAudio != null)
-                {
-                    cozyAudio.PlayUiClick();
-                    cozyAudio.SetPausedDucking(true);
-                }
+                cozyAudio?.PlayUiClick();
+                cozyAudio?.SetPausedDucking(true);
                 SetState(GameState.Paused);
             }
             else if (!paused && State == GameState.Paused)
             {
                 Time.timeScale = 1f;
-                if (cozyAudio != null)
-                {
-                    cozyAudio.PlayUiClick();
-                    cozyAudio.SetPausedDucking(false);
-                }
+                cozyAudio?.PlayUiClick();
+                cozyAudio?.SetPausedDucking(false);
                 SetState(GameState.Playing);
             }
         }
@@ -219,11 +227,8 @@ namespace Doodle.Core
         {
             SandboxMode = true;
             Time.timeScale = 1f;
-            if (cozyAudio != null)
-            {
-                cozyAudio.PlayUiClick();
-                cozyAudio.SetPausedDucking(false);
-            }
+            cozyAudio?.PlayUiClick();
+            cozyAudio?.SetPausedDucking(false);
             SetState(GameState.Playing);
             StatsChanged?.Invoke();
         }
@@ -231,17 +236,16 @@ namespace Doodle.Core
         public void RestartRun()
         {
             Time.timeScale = 1f;
-            if (cozyAudio != null)
-            {
-                cozyAudio.PlayUiClick();
-                cozyAudio.SetPausedDucking(false);
-            }
+            CloseConversation();
+            cozyAudio?.PlayUiClick();
+            cozyAudio?.SetPausedDucking(false);
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
 
         public void QuitGame()
         {
             Time.timeScale = 1f;
+            EmbeddedRaonHost.StopSharedProcess();
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
 #else
@@ -253,25 +257,16 @@ namespace Doodle.Core
         {
             CarriedCrops += amount;
             HarvestedTotal += amount;
-            if (player != null)
-            {
-                player.RefreshBasketVisual(CarriedCrops);
-            }
+            player?.RefreshBasketVisual(CarriedCrops);
             StatsChanged?.Invoke();
-            if (cozyVfx != null)
-            {
-                cozyVfx.SpawnFloatingText($"+{amount} Słoneczka", worldPos + Vector3.up * 0.9f, Palette.UiAccent);
-            }
+            cozyVfx?.SpawnFloatingText($"+{amount} Słoneczka", worldPos + Vector3.up * 0.9f, Palette.UiAccent);
         }
 
         public int TakeAllCarriedCrops()
         {
             int count = CarriedCrops;
             CarriedCrops = 0;
-            if (player != null)
-            {
-                player.RefreshBasketVisual(0);
-            }
+            player?.RefreshBasketVisual(0);
             StatsChanged?.Invoke();
             return count;
         }
@@ -282,16 +277,9 @@ namespace Doodle.Core
             StoredCrops += amount;
             StatsChanged?.Invoke();
 
-            if (cozyVfx != null)
-            {
-                cozyVfx.PlayHarvestBurst(chestPos + Vector3.up * 0.9f);
-                cozyVfx.SpawnFloatingText($"+{amount} w skrzyni!", chestPos + Vector3.up * 1.45f, Palette.CropRipeGlow);
-            }
-
-            if (cozyAudio != null)
-            {
-                cozyAudio.PlayDeposit(chestPos);
-            }
+            cozyVfx?.PlayHarvestBurst(chestPos + Vector3.up * 0.9f);
+            cozyVfx?.SpawnFloatingText($"+{amount} w skrzyni!", chestPos + Vector3.up * 1.45f, Palette.CropRipeGlow);
+            cozyAudio?.PlayDeposit(chestPos);
 
             if (!MilestoneCelebrated && StoredCrops >= goalCrops)
             {
@@ -303,27 +291,16 @@ namespace Doodle.Core
         {
             CreatureWaterCount++;
             StatsChanged?.Invoke();
-            if (cozyVfx != null)
-            {
-                cozyVfx.SpawnFloatingText("Podlano!", plotPos + Vector3.up * 1.15f, Palette.UiWater);
-            }
+            cozyVfx?.SpawnFloatingText("Podlano!", plotPos + Vector3.up * 1.15f, Palette.UiWater);
         }
 
         public void TriggerMilestone(Vector3 celebrationOrigin)
         {
+            CloseConversation();
             MilestoneCelebrated = true;
-            if (cozyVfx != null)
-            {
-                cozyVfx.PlayMilestoneConfetti(celebrationOrigin + Vector3.up * 1.2f);
-            }
-            if (cozyAudio != null)
-            {
-                cozyAudio.PlayMilestoneSting();
-            }
-            if (cameraOrbit != null)
-            {
-                cameraOrbit.TriggerImpulse(0.22f);
-            }
+            cozyVfx?.PlayMilestoneConfetti(celebrationOrigin + Vector3.up * 1.2f);
+            cozyAudio?.PlayMilestoneSting();
+            cameraOrbit?.TriggerImpulse(0.22f);
             SetState(GameState.Milestone);
         }
 
@@ -331,10 +308,7 @@ namespace Doodle.Core
         {
             if (State == next) return;
             State = next;
-            if (cameraOrbit != null)
-            {
-                cameraOrbit.ApplyState(State);
-            }
+            cameraOrbit?.ApplyState(State);
             StateChanged?.Invoke(State);
         }
     }

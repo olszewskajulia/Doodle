@@ -1,17 +1,17 @@
 using System.Collections;
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using Doodle.AI;
-using Doodle.Characters;
 using Doodle.Core;
 
 namespace Doodle.UI
 {
     /// <summary>
-    /// Complete stylized cozy game shell: Title screen, Gameplay HUD with animated progress bar
-    /// and context prompt, Pause + Audio settings sliders, Milestone celebration banner, and
-    /// unscaled 0.3s fade transitions.
+    /// Cozy game shell with Title screen, Gameplay HUD (live Raon status indicator + goal progress),
+    /// advanced multi-turn Conversation Panel (for Kroplik & Tutorial Guide Bartek, with chat log
+    /// and clickable quick prompts), Pause + Audio/Raon settings, and Milestone celebration overlay.
     /// </summary>
     public class GameShellUI : MonoBehaviour
     {
@@ -30,6 +30,7 @@ namespace Doodle.UI
         public TextMeshProUGUI storedCountText;
         public TextMeshProUGUI basketCountText;
         public TextMeshProUGUI creatureCountText;
+        public TextMeshProUGUI hudRaonStatusText;
         public Image goalProgressFill;
         public GameObject actionPromptBox;
         public TextMeshProUGUI actionPromptText;
@@ -42,19 +43,24 @@ namespace Doodle.UI
         public TMP_InputField raonUrlInput;
         public TextMeshProUGUI raonStatusText;
         public Button raonTestButton;
-        public Button raonLlamaPresetButton;
+        public Button raonEmbeddedPresetButton;
         public Button raonOllamaPresetButton;
         public Button resumeButton;
         public Button pauseRestartButton;
         public Button quitButton;
 
-        [Header("Creature Raon Chat Bar")]
+        [Header("Multi-Turn Conversation Panel")]
         public GameObject chatPanel;
         public TextMeshProUGUI chatTargetText;
+        public TextMeshProUGUI chatRoleSubtitleText;
         public TextMeshProUGUI chatStatusBadge;
+        public TextMeshProUGUI chatHistoryText;
+        public ScrollRect chatScrollRect;
         public TMP_InputField chatInputField;
         public Button chatSendButton;
         public Button chatCloseButton;
+        public Button[] quickPromptButtons;
+        public TextMeshProUGUI[] quickPromptLabels;
 
         [Header("Milestone Elements")]
         public RectTransform milestoneCard;
@@ -63,6 +69,7 @@ namespace Doodle.UI
         public Button milestoneRestartButton;
 
         private GameManager _gm;
+        private ITalkableNpc _currentConversation;
         private Coroutine _barRoutine;
         private Coroutine _fadeRoutine;
         private Coroutine _bannerRoutine;
@@ -88,7 +95,7 @@ namespace Doodle.UI
             WireSliders();
             WireRaonControls();
             RefreshRaonStatus();
-            CloseChat();
+            CloseConversationPanel();
 
             if (transitionFade != null)
             {
@@ -111,17 +118,15 @@ namespace Doodle.UI
         {
             if (_gm == null) return;
 
-            // Pulse title prompt on unscaled time
             if (_gm.State == GameState.Title && titlePromptText != null)
             {
                 float pulse = 0.55f + 0.45f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.PI * 2f / 1.6f));
                 titlePromptText.color = Palette.WithAlpha(Palette.UiTextLight, pulse);
             }
 
-            // Update contextual interaction prompt in gameplay
             if (_gm.State == GameState.Playing && _gm.player != null && actionPromptBox != null && actionPromptText != null)
             {
-                string prompt = _gm.player.CurrentPrompt;
+                string prompt = _gm.IsChatOpen ? string.Empty : _gm.player.CurrentPrompt;
                 bool hasPrompt = !string.IsNullOrEmpty(prompt);
                 if (actionPromptBox.activeSelf != hasPrompt)
                 {
@@ -132,6 +137,11 @@ namespace Doodle.UI
                     actionPromptText.text = prompt;
                 }
             }
+
+            if (_currentConversation != null && chatPanel != null && chatPanel.activeSelf && chatRoleSubtitleText != null)
+            {
+                chatRoleSubtitleText.text = _currentConversation.RoleSubtitle;
+            }
         }
 
         public void OnGameStateChanged(GameState state)
@@ -141,7 +151,7 @@ namespace Doodle.UI
             if (pausePanel != null) pausePanel.SetActive(state == GameState.Paused);
             if (milestonePanel != null) milestonePanel.SetActive(state == GameState.Milestone);
             if (actionPromptBox != null && state != GameState.Playing) actionPromptBox.SetActive(false);
-            if (state != GameState.Playing) CloseChat();
+            if (state != GameState.Playing) CloseConversationPanel();
             if (state == GameState.Paused) RefreshRaonStatus();
 
             if (state == GameState.Milestone)
@@ -160,13 +170,127 @@ namespace Doodle.UI
             }
         }
 
+        public void OpenConversationPanel(ITalkableNpc target)
+        {
+            if (chatPanel == null || target == null) return;
+            _currentConversation = target;
+            chatPanel.SetActive(true);
+            if (actionPromptBox != null) actionPromptBox.SetActive(false);
+
+            if (chatTargetText != null) chatTargetText.text = target.DisplayName;
+            if (chatRoleSubtitleText != null) chatRoleSubtitleText.text = target.RoleSubtitle;
+
+            // Populate quick-prompt suggestion chips
+            string[] prompts = target.QuickPrompts;
+            if (quickPromptButtons != null && quickPromptLabels != null)
+            {
+                for (int i = 0; i < quickPromptButtons.Length; i++)
+                {
+                    bool show = prompts != null && i < prompts.Length && !string.IsNullOrEmpty(prompts[i]);
+                    if (quickPromptButtons[i] != null) quickPromptButtons[i].gameObject.SetActive(show);
+                    if (show && i < quickPromptLabels.Length && quickPromptLabels[i] != null)
+                    {
+                        quickPromptLabels[i].text = prompts[i];
+                    }
+                    if (show && quickPromptButtons[i] != null)
+                    {
+                        string captured = prompts[i];
+                        quickPromptButtons[i].onClick.RemoveAllListeners();
+                        quickPromptButtons[i].onClick.AddListener(() => SubmitPromptText(captured));
+                    }
+                }
+            }
+
+            RefreshRaonStatus();
+            RefreshConversationLog(target, isThinking: target.IsThinking);
+
+            if (chatInputField != null)
+            {
+                chatInputField.text = string.Empty;
+                chatInputField.ActivateInputField();
+                chatInputField.Select();
+            }
+        }
+
+        public void CloseConversationPanel()
+        {
+            _currentConversation = null;
+            if (chatPanel != null) chatPanel.SetActive(false);
+        }
+
+        public void RefreshConversationLog(ITalkableNpc target, bool isThinking)
+        {
+            if (chatHistoryText == null || target == null) return;
+            var sb = new StringBuilder();
+            var list = target.History;
+            int start = Mathf.Max(0, list.Count - 8);
+            for (int i = start; i < list.Count; i++)
+            {
+                var entry = list[i];
+                if (i > start) sb.AppendLine();
+                if (entry.isPlayer)
+                {
+                    sb.Append($"<color=#D87A4A><b>Ty:</b></color> {entry.message}");
+                }
+                else
+                {
+                    string tag = entry.fromLlm ? " <color=#2F85AE>[Raon]</color>" : string.Empty;
+                    string act = !string.IsNullOrEmpty(entry.actionTag) && entry.actionTag != "idle"
+                        ? $" <color=#6B5E50>({entry.actionTag})</color>"
+                        : string.Empty;
+                    sb.Append($"<color=#2F85AE><b>{entry.speaker}:</b></color>{tag} {entry.message}{act}");
+                }
+            }
+
+            if (isThinking)
+            {
+                if (sb.Length > 0) sb.AppendLine();
+                sb.Append($"<color=#6B5E50><i>{target.DisplayName} myśli...</i></color>");
+            }
+
+            chatHistoryText.text = sb.ToString();
+            if (chatScrollRect != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                chatScrollRect.verticalNormalizedPosition = 0f;
+            }
+        }
+
+        public void RefreshRaonStatus()
+        {
+            if (_gm == null || _gm.raonClient == null) return;
+            var client = _gm.raonClient;
+            string status = client.StatusSummary;
+            Color badgeColor = client.IsOnline ? Palette.UiSuccess : Palette.UiAccent;
+
+            if (hudRaonStatusText != null)
+            {
+                hudRaonStatusText.text = $"AI: {status}";
+                hudRaonStatusText.color = client.IsOnline ? Palette.CropSprout : Palette.UiAccent;
+            }
+            if (chatStatusBadge != null)
+            {
+                chatStatusBadge.text = status;
+                chatStatusBadge.color = badgeColor;
+            }
+            if (raonStatusText != null)
+            {
+                raonStatusText.text = $"Status: {status}";
+                raonStatusText.color = client.IsOnline ? Palette.UiSuccess : Palette.PlayerPrimary;
+            }
+            if (raonUrlInput != null && !raonUrlInput.isFocused)
+            {
+                raonUrlInput.SetTextWithoutNotify(client.EndpointUrl);
+            }
+        }
+
         public void RefreshStats()
         {
             if (_gm == null) return;
 
             if (goalTitleText != null)
             {
-                goalTitleText.text = _gm.SandboxMode ? "TRYB WOLNY — FARMA STWORKÓW" : "CEL FAZY 1 — SKRZYNIA PLONÓW";
+                goalTitleText.text = _gm.SandboxMode ? "TRYB WOLNY — FARMA STWORKA" : "CEL FAZY 1 — SKRZYNIA PLONÓW";
             }
 
             if (storedCountText != null)
@@ -183,14 +307,14 @@ namespace Doodle.UI
 
             if (creatureCountText != null)
             {
-                creatureCountText.text = $"Kropliki podlały: {_gm.CreatureWaterCount}";
+                creatureCountText.text = $"Kroplik podlał: {_gm.CreatureWaterCount}";
             }
 
             if (milestoneStatsText != null)
             {
                 milestoneStatsText.text =
                     $"Zmagazynowane plony: {_gm.StoredCrops}\n" +
-                    $"Podlania przez Kropliki: {_gm.CreatureWaterCount}\n" +
+                    $"Podlania przez Kroplika: {_gm.CreatureWaterCount}\n" +
                     "Twoja polana działa jak żywy ekosystem!";
             }
 
@@ -231,49 +355,6 @@ namespace Doodle.UI
             }
         }
 
-        public void OpenChat(CreatureWorker creature)
-        {
-            if (chatPanel == null || creature == null) return;
-            chatPanel.SetActive(true);
-            if (chatTargetText != null)
-                chatTargetText.text = $"Rozmowa ze stworkiem: {creature.creatureName}";
-            RefreshRaonStatus();
-            if (chatInputField != null)
-            {
-                chatInputField.text = string.Empty;
-                chatInputField.ActivateInputField();
-                chatInputField.Select();
-            }
-        }
-
-        public void CloseChat()
-        {
-            if (chatPanel != null) chatPanel.SetActive(false);
-        }
-
-        public void RefreshRaonStatus()
-        {
-            if (_gm == null || _gm.raonClient == null) return;
-            var client = _gm.raonClient;
-            string status = client.StatusSummary;
-            Color badgeColor = client.IsOnline ? Palette.UiSuccess : Palette.UiAccent;
-
-            if (chatStatusBadge != null)
-            {
-                chatStatusBadge.text = status;
-                chatStatusBadge.color = badgeColor;
-            }
-            if (raonStatusText != null)
-            {
-                raonStatusText.text = $"Status: {status}";
-                raonStatusText.color = client.IsOnline ? Palette.UiSuccess : Palette.PlayerPrimary;
-            }
-            if (raonUrlInput != null && !raonUrlInput.isFocused)
-            {
-                raonUrlInput.SetTextWithoutNotify(client.EndpointUrl);
-            }
-        }
-
         private void WireRaonControls()
         {
             if (chatSendButton != null)
@@ -284,7 +365,7 @@ namespace Doodle.UI
             if (chatCloseButton != null)
             {
                 chatCloseButton.onClick.RemoveAllListeners();
-                chatCloseButton.onClick.AddListener(() => _gm?.CloseCreatureChat());
+                chatCloseButton.onClick.AddListener(() => _gm?.CloseConversation());
             }
             if (chatInputField != null)
             {
@@ -306,13 +387,13 @@ namespace Doodle.UI
                     RefreshRaonStatus();
                 });
             }
-            if (raonLlamaPresetButton != null)
+            if (raonEmbeddedPresetButton != null)
             {
-                raonLlamaPresetButton.onClick.RemoveAllListeners();
-                raonLlamaPresetButton.onClick.AddListener(() =>
+                raonEmbeddedPresetButton.onClick.RemoveAllListeners();
+                raonEmbeddedPresetButton.onClick.AddListener(() =>
                 {
                     if (_gm?.raonClient == null) return;
-                    _gm.raonClient.UpdateRuntimeSettings(RaonLlmConfig.DefaultLlamaCppUrl, RaonLlmConfig.DefaultModelName, true);
+                    _gm.raonClient.UpdateRuntimeSettings(RaonLlmConfig.DefaultEmbeddedUrl, RaonLlmConfig.DefaultModelName, true);
                     RefreshRaonStatus();
                 });
             }
@@ -330,12 +411,18 @@ namespace Doodle.UI
 
         private void SubmitChatInput()
         {
-            if (_gm == null || chatInputField == null) return;
+            if (chatInputField == null) return;
             string text = chatInputField.text;
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                _gm.SendChatMessageToActiveCreature(text);
-            }
+            if (string.IsNullOrWhiteSpace(text)) return;
+            chatInputField.text = string.Empty;
+            SubmitPromptText(text);
+            chatInputField.ActivateInputField();
+        }
+
+        private async void SubmitPromptText(string text)
+        {
+            if (_gm == null || string.IsNullOrWhiteSpace(text)) return;
+            await _gm.SendMessageInActiveConversationAsync(text);
         }
 
         private void WireSliders()

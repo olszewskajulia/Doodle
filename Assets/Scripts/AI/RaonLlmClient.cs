@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -32,20 +33,25 @@ namespace Doodle.AI
     }
 
     /// <summary>
-    /// Async OpenAI-compatible HTTP client for KRAFTON Raon (llama-server / Ollama / LM Studio).
-    /// Handles <think>...</think> reasoning blocks and falls back silently when offline.
+    /// Async OpenAI-compatible HTTP client for KRAFTON Raon-1-nano.
+    /// Automatically binds to EmbeddedRaonHost when bundled inside StreamingAssets/Raon,
+    /// or connects to a custom local/remote endpoint.
     /// </summary>
     public class RaonLlmClient : MonoBehaviour
     {
-        private const string PrefUrlKey = "Doodle_Raon_EndpointUrl";
-        private const string PrefModelKey = "Doodle_Raon_ModelName";
-        private const string PrefEnabledKey = "Doodle_Raon_Enabled";
+        private const string PrefUrlKey = "Doodle_Raon_EndpointUrl_v2";
+        private const string PrefModelKey = "Doodle_Raon_ModelName_v2";
+        private const string PrefEnabledKey = "Doodle_Raon_Enabled_v2";
 
         public RaonLlmConfig config;
+        public EmbeddedRaonHost embeddedHost;
 
         public bool IsOnline { get; private set; }
+        public bool IsUsingEmbedded => embeddedHost != null && embeddedHost.IsBundledAvailable &&
+                                       (config == null || config.preferEmbeddedServer) &&
+                                       EndpointUrl.Contains($":{embeddedHost.port}/");
         public bool IsRequestInFlight { get; private set; }
-        public string StatusSummary { get; private set; } = "Sprawdzanie...";
+        public string StatusSummary { get; private set; } = "Ładowanie Raon...";
 
         public event Action StatusChanged;
 
@@ -54,7 +60,7 @@ namespace Doodle.AI
         private bool _runtimeEnabled;
 
         public string EndpointUrl => string.IsNullOrWhiteSpace(_runtimeUrl)
-            ? (config != null ? config.endpointUrl : RaonLlmConfig.DefaultLlamaCppUrl)
+            ? (config != null ? config.endpointUrl : RaonLlmConfig.DefaultEmbeddedUrl)
             : _runtimeUrl;
 
         public string ModelName => string.IsNullOrWhiteSpace(_runtimeModel)
@@ -65,26 +71,59 @@ namespace Doodle.AI
 
         private void Awake()
         {
+            if (embeddedHost == null) embeddedHost = GetComponent<EmbeddedRaonHost>();
             LoadRuntimeSettings();
+            if (embeddedHost != null)
+            {
+                embeddedHost.ReadyStateChanged += OnEmbeddedHostStateChanged;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (embeddedHost != null)
+            {
+                embeddedHost.ReadyStateChanged -= OnEmbeddedHostStateChanged;
+            }
         }
 
         private async void Start()
         {
-            if (_runtimeEnabled)
-            {
-                await CheckConnectionAsync();
-            }
-            else
+            if (!_runtimeEnabled)
             {
                 IsOnline = false;
                 StatusSummary = "Wyłączony (tryb lokalny)";
                 StatusChanged?.Invoke();
+                return;
             }
+
+            if (embeddedHost != null && embeddedHost.IsBundledAvailable && (config == null || config.preferEmbeddedServer))
+            {
+                _runtimeUrl = embeddedHost.EmbeddedChatUrl;
+                StatusSummary = embeddedHost.IsReady ? "Raon Online (wbudowany)" : "Ładowanie Raon-1-nano...";
+                StatusChanged?.Invoke();
+                bool ready = await embeddedHost.EnsureStartedAsync();
+                IsOnline = ready;
+                StatusSummary = ready ? "Raon Online (wbudowany)" : "Offline (tryb lokalny)";
+                StatusChanged?.Invoke();
+            }
+            else
+            {
+                await CheckConnectionAsync();
+            }
+        }
+
+        private void OnEmbeddedHostStateChanged()
+        {
+            if (!IsUsingEmbedded) return;
+            IsOnline = embeddedHost.IsReady;
+            StatusSummary = embeddedHost.StatusMessage;
+            StatusChanged?.Invoke();
         }
 
         public void LoadRuntimeSettings()
         {
-            string defaultUrl = config != null ? config.endpointUrl : RaonLlmConfig.DefaultLlamaCppUrl;
+            string defaultUrl = config != null ? config.endpointUrl : RaonLlmConfig.DefaultEmbeddedUrl;
             string defaultModel = config != null ? config.modelName : RaonLlmConfig.DefaultModelName;
             bool defaultEnabled = config == null || config.enableLlm;
 
@@ -95,7 +134,7 @@ namespace Doodle.AI
 
         public void UpdateRuntimeSettings(string endpointUrl, string modelName, bool enabled)
         {
-            _runtimeUrl = string.IsNullOrWhiteSpace(endpointUrl) ? RaonLlmConfig.DefaultLlamaCppUrl : endpointUrl.Trim();
+            _runtimeUrl = string.IsNullOrWhiteSpace(endpointUrl) ? RaonLlmConfig.DefaultEmbeddedUrl : endpointUrl.Trim();
             _runtimeModel = string.IsNullOrWhiteSpace(modelName) ? RaonLlmConfig.DefaultModelName : modelName.Trim();
             _runtimeEnabled = enabled;
 
@@ -122,6 +161,15 @@ namespace Doodle.AI
                 return false;
             }
 
+            if (IsUsingEmbedded && embeddedHost != null && !embeddedHost.IsReady)
+            {
+                bool started = await embeddedHost.EnsureStartedAsync();
+                IsOnline = started;
+                StatusSummary = started ? "Raon Online (wbudowany)" : "Offline (tryb lokalny)";
+                StatusChanged?.Invoke();
+                return started;
+            }
+
             string modelsUrl = DeriveModelsUrl(EndpointUrl);
             using (var req = UnityWebRequest.Get(modelsUrl))
             {
@@ -137,14 +185,12 @@ namespace Doodle.AI
                     await Task.Yield();
                 }
 
-                // Any 2xx (or 401/404 from an OpenAI server root) indicates a reachable server;
-                // connection refused / DNS error means offline.
                 bool reachable = req.result == UnityWebRequest.Result.Success ||
                                  (req.responseCode >= 200 && req.responseCode < 500 && req.responseCode != 0);
 
                 IsOnline = reachable;
                 StatusSummary = reachable
-                    ? "Raon Online"
+                    ? (IsUsingEmbedded ? "Raon Online (wbudowany)" : "Raon Online")
                     : "Offline (tryb lokalny)";
                 StatusChanged?.Invoke();
                 return reachable;
@@ -153,13 +199,52 @@ namespace Doodle.AI
 
         public async Task<RaonDecision?> RequestCreatureDecisionAsync(List<RaonChatMessage> messages)
         {
+            string assistantContent = await SendChatRequestAsync(messages, maxTokensOverride: 160);
+            if (string.IsNullOrWhiteSpace(assistantContent)) return null;
+            return ParseDecision(assistantContent);
+        }
+
+        public async Task<string> RequestTextReplyAsync(List<RaonChatMessage> messages, int maxTokensOverride = 180)
+        {
+            string assistantContent = await SendChatRequestAsync(messages, maxTokensOverride);
+            if (string.IsNullOrWhiteSpace(assistantContent)) return null;
+            string cleaned = StripThinking(assistantContent);
+            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+        }
+
+        private async Task<string> SendChatRequestAsync(List<RaonChatMessage> messages, int maxTokensOverride)
+        {
             if (!_runtimeEnabled || messages == null || messages.Count == 0)
             {
                 return null;
             }
 
-            string payload = BuildRequestJson(messages);
-            int timeoutSec = config != null ? Mathf.RoundToInt(config.requestTimeoutSeconds) : 12;
+            // Wait briefly if embedded host is mid-startup
+            if (IsUsingEmbedded && embeddedHost != null && !embeddedHost.IsReady)
+            {
+                if (embeddedHost.IsStarting)
+                {
+                    float waitUntil = Time.realtimeSinceStartup + 10f;
+                    while (embeddedHost.IsStarting && !embeddedHost.IsReady && Time.realtimeSinceStartup < waitUntil)
+                    {
+                        await Task.Delay(200);
+                    }
+                }
+                if (!embeddedHost.IsReady)
+                {
+                    return null;
+                }
+            }
+
+            // Serialize requests cleanly for single-slot local CPU inference
+            float queueUntil = Time.realtimeSinceStartup + 12f;
+            while (IsRequestInFlight && Time.realtimeSinceStartup < queueUntil)
+            {
+                await Task.Delay(80);
+            }
+
+            string payload = BuildRequestJson(messages, maxTokensOverride);
+            int timeoutSec = config != null ? Mathf.RoundToInt(config.requestTimeoutSeconds) : 25;
 
             IsRequestInFlight = true;
             try
@@ -174,7 +259,7 @@ namespace Doodle.AI
                     {
                         req.SetRequestHeader("Authorization", "Bearer " + config.apiKey.Trim());
                     }
-                    req.timeout = Mathf.Clamp(timeoutSec, 2, 45);
+                    req.timeout = Mathf.Clamp(timeoutSec, 4, 60);
 
                     var op = req.SendWebRequest();
                     while (!op.isDone)
@@ -191,17 +276,10 @@ namespace Doodle.AI
                     }
 
                     IsOnline = true;
-                    StatusSummary = "Raon Online";
+                    StatusSummary = IsUsingEmbedded ? "Raon Online (wbudowany)" : "Raon Online";
                     StatusChanged?.Invoke();
 
-                    string rawBody = req.downloadHandler.text;
-                    string assistantContent = ExtractAssistantContent(rawBody);
-                    if (string.IsNullOrWhiteSpace(assistantContent))
-                    {
-                        return null;
-                    }
-
-                    return ParseDecision(assistantContent);
+                    return ExtractAssistantContent(req.downloadHandler.text);
                 }
             }
             catch
@@ -217,19 +295,22 @@ namespace Doodle.AI
             }
         }
 
-        private string BuildRequestJson(List<RaonChatMessage> messages)
+        private string BuildRequestJson(List<RaonChatMessage> messages, int maxTokensOverride)
         {
-            float temp = config != null ? config.temperature : 0.65f;
-            int maxTok = config != null ? config.maxTokens : 160;
+            float temp = config != null ? config.temperature : 0.25f;
+            float pres = config != null ? config.presencePenalty : 1.2f;
+            int maxTok = maxTokensOverride > 0 ? maxTokensOverride : (config != null ? config.maxTokens : 180);
 
-            var sb = new StringBuilder(512);
+            var sb = new StringBuilder(640);
             sb.Append("{\"model\":\"");
             sb.Append(EscapeJson(ModelName));
             sb.Append("\",\"temperature\":");
-            sb.Append(temp.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append(temp.ToString("F2", CultureInfo.InvariantCulture));
+            sb.Append(",\"presence_penalty\":");
+            sb.Append(pres.ToString("F2", CultureInfo.InvariantCulture));
             sb.Append(",\"max_tokens\":");
             sb.Append(maxTok);
-            sb.Append(",\"stream\":false,\"messages\":[");
+            sb.Append(",\"stream\":false,\"chat_template_kwargs\":{\"enable_thinking\":false},\"messages\":[");
 
             for (int i = 0; i < messages.Count; i++)
             {
@@ -247,7 +328,7 @@ namespace Doodle.AI
         private static string DeriveModelsUrl(string chatCompletionsUrl)
         {
             if (string.IsNullOrWhiteSpace(chatCompletionsUrl))
-                return "http://127.0.0.1:8080/v1/models";
+                return "http://127.0.0.1:18080/v1/models";
 
             int idx = chatCompletionsUrl.IndexOf("/v1/chat/completions", StringComparison.OrdinalIgnoreCase);
             if (idx >= 0)
@@ -255,6 +336,15 @@ namespace Doodle.AI
                 return chatCompletionsUrl.Substring(0, idx) + "/v1/models";
             }
             return chatCompletionsUrl.TrimEnd('/') + "/models";
+        }
+
+        public static string StripThinking(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            string cleaned = Regex.Replace(text, "<think>[\\s\\S]*?</think>", string.Empty, RegexOptions.IgnoreCase);
+            cleaned = Regex.Replace(cleaned, "^```(?:json)?\\s*", string.Empty, RegexOptions.IgnoreCase);
+            cleaned = Regex.Replace(cleaned, "\\s*```$", string.Empty);
+            return cleaned.Trim();
         }
 
         public static string ExtractAssistantContent(string openAiJson)
@@ -270,7 +360,7 @@ namespace Doodle.AI
             }
             catch
             {
-                // Fall back to regex extraction below if server includes extra fields
+                // Regex fallback
             }
 
             var match = Regex.Match(openAiJson, "\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
@@ -283,12 +373,7 @@ namespace Doodle.AI
 
         public static RaonDecision ParseDecision(string assistantText)
         {
-            // Strip optional <think>...</think> reasoning block emitted by Raon reasoning modes
-            string cleaned = Regex.Replace(assistantText ?? string.Empty, "<think>[\\s\\S]*?</think>", string.Empty, RegexOptions.IgnoreCase).Trim();
-
-            // Strip markdown code fences if present
-            cleaned = Regex.Replace(cleaned, "^```(?:json)?\\s*", string.Empty, RegexOptions.IgnoreCase);
-            cleaned = Regex.Replace(cleaned, "\\s*```$", string.Empty);
+            string cleaned = StripThinking(assistantText);
 
             int firstBrace = cleaned.IndexOf('{');
             int lastBrace = cleaned.LastIndexOf('}');
@@ -306,13 +391,13 @@ namespace Doodle.AI
                             action = NormalizeAction(dto.action),
                             plotX = dto.plotX,
                             plotY = dto.plotY,
-                            speech = TrimSpeech(string.IsNullOrWhiteSpace(dto.speech) ? "..." : dto.speech)
+                            speech = TrimSpeech(string.IsNullOrWhiteSpace(dto.speech) ? "Plum!" : dto.speech)
                         };
                     }
                 }
                 catch
                 {
-                    // Fall through to plain speech wrapper
+                    // Fall through to plain speech
                 }
             }
 
@@ -333,15 +418,21 @@ namespace Doodle.AI
             switch (lower)
             {
                 case "water_nearest":
+                case "water_all":
                 case "water_plot":
                 case "follow_player":
+                case "goto_chest":
+                case "goto_guide":
                 case "rest":
                 case "celebrate":
                 case "idle":
                     return lower;
                 default:
+                    if (lower.Contains("all") && lower.Contains("water")) return "water_all";
                     if (lower.Contains("water")) return "water_nearest";
                     if (lower.Contains("follow")) return "follow_player";
+                    if (lower.Contains("chest") || lower.Contains("skrzyn")) return "goto_chest";
+                    if (lower.Contains("guide") || lower.Contains("bart")) return "goto_guide";
                     if (lower.Contains("rest") || lower.Contains("sleep")) return "rest";
                     if (lower.Contains("celebrat") || lower.Contains("happy")) return "celebrate";
                     return "idle";
@@ -352,7 +443,7 @@ namespace Doodle.AI
         {
             if (string.IsNullOrWhiteSpace(text)) return "Plum!";
             string singleLine = Regex.Replace(text.Trim(), "\\s+", " ");
-            return singleLine.Length > 105 ? singleLine.Substring(0, 102) + "..." : singleLine;
+            return singleLine.Length > 130 ? singleLine.Substring(0, 127) + "..." : singleLine;
         }
 
         private static string EscapeJson(string s)

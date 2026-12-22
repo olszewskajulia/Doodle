@@ -150,3 +150,7 @@ crashlytics-build.properties
 /[Aa]ssets/Captures.meta
 /Screenshots/
 /AgentScripts/
+
+# Bundled local Raon LLM runtime & 2GB GGUF weights (fetched/built via scripts/install-embedded-raon.ps1)
+/[Aa]ssets/StreamingAssets/Raon/
+/[Aa]ssets/StreamingAssets/Raon.meta

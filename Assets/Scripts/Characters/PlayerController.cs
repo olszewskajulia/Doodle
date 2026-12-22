@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Doodle.AI;
 using Doodle.Core;
 using Doodle.Farm;
 
@@ -19,6 +20,7 @@ namespace Doodle.Characters
         public Transform basketCropsRoot;
 
         public FarmPlot HighlightedPlot { get; private set; }
+        public ITalkableNpc HighlightedNpc { get; private set; }
         public bool HighlightingChest { get; private set; }
         public string CurrentPrompt { get; private set; } = string.Empty;
 
@@ -48,11 +50,10 @@ namespace Doodle.Characters
 
             Vector3 velocity = moveDir * moveSpeed;
             Vector3 horizontalDelta = velocity * Time.deltaTime;
-            horizontalDelta.y = -4f * Time.deltaTime; // keep grounded cleanly
+            horizontalDelta.y = -4f * Time.deltaTime;
 
             _controller.Move(horizontalDelta);
 
-            // Soft bounds inside the clearing fence
             Vector3 clamped = transform.position;
             clamped.x = Mathf.Clamp(clamped.x, -clearingLimit, clearingLimit);
             clamped.z = Mathf.Clamp(clamped.z, -clearingLimit, clearingLimit);
@@ -84,10 +85,7 @@ namespace Doodle.Characters
             float yawVel = Mathf.DeltaAngle(_lastYaw, currentYaw) / Mathf.Max(0.001f, Time.deltaTime);
             _lastYaw = currentYaw;
 
-            if (motion != null)
-            {
-                motion.TickMotion(moveDir.magnitude * moveSpeed, yawVel, Time.deltaTime);
-            }
+            motion?.TickMotion(moveDir.magnitude * moveSpeed, yawVel, Time.deltaTime);
 
             UpdateInteractionFocus();
             HandleInteractionInput();
@@ -100,23 +98,31 @@ namespace Doodle.Characters
 
         public bool TriggerInteract()
         {
-            if (GameManager.Instance == null || GameManager.Instance.State != GameState.Playing)
+            var gm = GameManager.Instance;
+            if (gm == null || gm.State != GameState.Playing || gm.IsChatOpen)
             {
                 return false;
             }
 
             UpdateInteractionFocus();
 
-            if (HighlightingChest && GameManager.Instance.storageChest != null)
+            // Priority 1: Walked up close to Kroplik or Guide Bartek -> talk!
+            if (HighlightedNpc != null)
             {
-                bool deposited = GameManager.Instance.storageChest.DepositFromPlayer(this);
-                if (deposited && motion != null)
-                {
-                    motion.TriggerActionPop(1.2f);
-                }
+                FacePoint(HighlightedNpc.TalkTransform.position);
+                gm.OpenConversation(HighlightedNpc);
+                return true;
+            }
+
+            // Priority 2: Deposit harvested crops in chest
+            if (HighlightingChest && gm.storageChest != null)
+            {
+                bool deposited = gm.storageChest.DepositFromPlayer(this);
+                if (deposited) motion?.TriggerActionPop(1.2f);
                 return deposited;
             }
 
+            // Priority 3: Farm plot action
             if (HighlightedPlot != null)
             {
                 bool acted = HighlightedPlot.InteractByPlayer();
@@ -180,14 +186,19 @@ namespace Doodle.Characters
             var gm = GameManager.Instance;
             if (gm == null) return;
 
-            bool nearChest = gm.storageChest != null && gm.storageChest.IsInRange(transform.position);
-            bool chestAction = nearChest && gm.CarriedCrops > 0;
+            // Check nearby talkable NPCs (proximity conversation!)
+            ITalkableNpc nearNpc = gm.FindTalkableInRange(transform.position, requireInRange: true);
+            SetNpcHighlight(HighlightedNpc, false);
+            HighlightedNpc = nearNpc;
+            SetNpcHighlight(HighlightedNpc, true);
 
+            bool nearChest = HighlightedNpc == null && gm.storageChest != null && gm.storageChest.IsInRange(transform.position);
+            bool chestAction = nearChest && gm.CarriedCrops > 0;
             HighlightingChest = chestAction;
             gm.storageChest?.SetHighlighted(chestAction);
 
             FarmPlot nextPlot = null;
-            if (!chestAction && gm.farmGrid != null)
+            if (HighlightedNpc == null && !chestAction && gm.farmGrid != null)
             {
                 Vector3 probePos = transform.position + transform.forward * 0.55f;
                 nextPlot = gm.farmGrid.GetNearestPlot(probePos, plotInteractRange);
@@ -200,7 +211,11 @@ namespace Doodle.Characters
                 HighlightedPlot?.SetHighlighted(true);
             }
 
-            if (chestAction)
+            if (HighlightedNpc != null)
+            {
+                CurrentPrompt = $"[E / T / Klik] Porozmawiaj z: {HighlightedNpc.DisplayName}";
+            }
+            else if (chestAction)
             {
                 CurrentPrompt = $"[E / Klik] Złóż {gm.CarriedCrops} plon(y) do skrzyni";
             }
@@ -218,6 +233,18 @@ namespace Doodle.Characters
             }
         }
 
+        private static void SetNpcHighlight(ITalkableNpc npc, bool active)
+        {
+            if (npc is CreatureLlmBrain cb)
+            {
+                cb.GetComponent<CreatureWorker>()?.SetHighlighted(active);
+            }
+            else if (npc is TutorialNpcBrain tb)
+            {
+                tb.SetHighlighted(active);
+            }
+        }
+
         private void HandleInteractionInput()
         {
             var kb = Keyboard.current;
@@ -230,7 +257,6 @@ namespace Doodle.Characters
             var mouse = Mouse.current;
             if (mouse != null && mouse.leftButton.wasPressedThisFrame && Camera.main != null)
             {
-                // Ignore clicks if pointer is over UI button
                 if (UnityEngine.EventSystems.EventSystem.current != null &&
                     UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
                 {
@@ -240,11 +266,22 @@ namespace Doodle.Characters
                 Ray ray = Camera.main.ScreenPointToRay(mouse.position.ReadValue());
                 if (Physics.Raycast(ray, out RaycastHit hit, 60f))
                 {
-                    var clickedCreature = hit.collider.GetComponentInParent<CreatureWorker>();
-                    if (clickedCreature != null)
+                    var clickedNpc = hit.collider.GetComponentInParent<ITalkableNpc>();
+                    if (clickedNpc != null)
                     {
-                        FacePoint(clickedCreature.transform.position);
-                        GameManager.Instance.OpenCreatureChat(clickedCreature);
+                        float dist = Vector3.Distance(transform.position, clickedNpc.TalkTransform.position);
+                        if (dist <= clickedNpc.TalkRange + 1.2f)
+                        {
+                            FacePoint(clickedNpc.TalkTransform.position);
+                            GameManager.Instance.OpenConversation(clickedNpc);
+                        }
+                        else
+                        {
+                            GameManager.Instance.cozyVfx?.SpawnFloatingText(
+                                $"Podejdź bliżej do {clickedNpc.DisplayName}!",
+                                clickedNpc.TalkTransform.position + Vector3.up * 1.6f,
+                                Palette.UiAccent);
+                        }
                         return;
                     }
 
@@ -275,7 +312,6 @@ namespace Doodle.Characters
                     }
                 }
 
-                // Fallback: interact with currently highlighted target
                 TriggerInteract();
             }
         }
@@ -292,6 +328,8 @@ namespace Doodle.Characters
 
         private void ClearHighlights()
         {
+            SetNpcHighlight(HighlightedNpc, false);
+            HighlightedNpc = null;
             HighlightedPlot?.SetHighlighted(false);
             HighlightedPlot = null;
             HighlightingChest = false;

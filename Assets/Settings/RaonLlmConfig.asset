@@ -13,11 +13,13 @@ MonoBehaviour:
   m_Name: RaonLlmConfig
   m_EditorClassIdentifier: Assembly-CSharp::Doodle.AI.RaonLlmConfig
   enableLlm: 1
-  endpointUrl: http://127.0.0.1:8080/v1/chat/completions
-  modelName: KRAFTON/Raon-1-nano-gguf:Q4_K_M
+  preferEmbeddedServer: 1
+  endpointUrl: http://127.0.0.1:18080/v1/chat/completions
+  modelName: Raon-1-nano
   apiKey: 
-  requestTimeoutSeconds: 12
-  temperature: 0.65
-  maxTokens: 160
+  requestTimeoutSeconds: 25
+  temperature: 0.25
+  presencePenalty: 1.2
+  maxTokens: 180
   enableAutonomousThoughts: 1
-  autonomousThinkIntervalSeconds: 20
+  autonomousThinkIntervalSeconds: 24
